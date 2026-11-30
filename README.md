@@ -1,0 +1,62 @@
+# HaulDeck
+
+Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator** from a stream deck, even when the game runs on a different PC (a handheld like the ROG Ally, for example).
+
+* Deck buttons light up to show what the truck is actually doing: lights, parking brake, trailer attached, and so on.
+* Presses go straight into the game through SCS's official input SDK. No faked key presses, and the game doesn't need to be the focused window.
+* A "radio" dial controls another app's volume separately from the game (for example Brave playing YouTube Music).
+* It's built only on official SDKs: the SCS Telemetry/Input SDK and the deck makers' plugin SDKs.
+
+> **Status: early development.** Not ready for players yet. See the roadmap below.
+
+## How it fits together
+
+```
+ Game PC (Host)                                   Deck PC (Client)
+┌───────────────────────────────┐   LAN (Wi-Fi)  ┌───────────────────────────────┐
+│ ETS2 / ATS                    │                │ HaulDeck app (Client mode)     │
+│  └─ hauldeck.dll (game plugin)│                │  └─ deck plugin (Loupedeck /   │
+│       telemetry + input device│                │     Razer Stream Controller)   │
+│       ▲ localhost             │                │                                │
+│ HaulDeck app (Host mode) ◄────┼────────────────┼──► radio dial (app volume)     │
+└───────────────────────────────┘                └───────────────────────────────┘
+```
+
+* **`src/GamePlugin`**: C++ plugin that ETS2/ATS loads. It reads telemetry, registers a "HaulDeck" input device, and talks to the Host app on `127.0.0.1:47801`.
+* **HaulDeck app**: a single installer. On first run it asks whether this PC is the **Host** (game) or the **Client** (deck), then walks you through setup.
+* **Deck plugins**: one per deck brand. Razer Stream Controller and Loupedeck come first.
+
+## Install (once released)
+
+1. Download the installer from the **[HaulDeck page](https://zck222142-dev.github.io/HaulDeck/)** and run it on **both** PCs.
+2. **Host:** choose ETS2 or ATS. HaulDeck installs the game plugin for you.
+3. **Client:** choose your deck, or press **Auto-detect**.
+4. The two PCs find each other on your network. Confirm the pairing code.
+5. Pick a layout (**Essentials**, **Full Cockpit**, **Heavy Haul**) or **Custom setup**. It's applied to your deck automatically.
+
+## Roadmap
+
+- [x] Repo, automatic builds
+- [x] Game plugin: telemetry, input device, local bridge
+- [ ] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing
+- [ ] Razer Stream Controller / Loupedeck plugin, three premade layouts + custom
+- [ ] Radio dial (per-app volume)
+- [ ] Map on a second monitor
+- [ ] More decks (Elgato Stream Deck, …)
+
+## Building from source
+
+GitHub Actions builds everything on every push (see the **Actions** tab), so you only need this to work on the code.
+
+**Game plugin:** needs Visual Studio with *Desktop development with C++*, plus the [official SCS SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry):
+
+```
+cmake -S src/GamePlugin -B build/plugin -A x64 -DSCS_SDK_INCLUDE=<path-to-sdk>/include
+cmake --build build/plugin --config Release
+```
+
+Copy `build/plugin/Release/hauldeck.dll` to `<game folder>/bin/win_x64/plugins/`.
+
+## Credits
+
+Uses the SCS Software Telemetry/Input SDK, which is downloaded at build time and not redistributed in this repo. HaulDeck isn't affiliated with SCS Software, Razer, Logitech/Loupedeck or Elgato.

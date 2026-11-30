@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish releases on version tags
+
+env:
+  SCS_SDK_URL: https://download.eurotrucksimulator2.com/scs_sdk_1_17.zip
+
+jobs:
+  game-plugin:
+    name: Game plugin (ETS2 / ATS, x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download official SCS SDK
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path third_party | Out-Null
+          Invoke-WebRequest -Uri $env:SCS_SDK_URL -OutFile third_party/scs_sdk.zip
+          Expand-Archive third_party/scs_sdk.zip -DestinationPath third_party/scs_sdk -Force
+          $header = Get-ChildItem -Path third_party/scs_sdk -Recurse -Filter scssdk.h | Select-Object -First 1
+          if (-not $header) { throw "scssdk.h not found in the SDK download" }
+          "SCS_SDK_INCLUDE=$($header.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "SDK include folder: $($header.DirectoryName)"
+
+      - name: Configure
+        run: cmake -S src/GamePlugin -B build/plugin -A x64 -DSCS_SDK_INCLUDE="${{ env.SCS_SDK_INCLUDE }}"
+
+      - name: Build
+        run: cmake --build build/plugin --config Release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hauldeck-game-plugin
+          path: build/plugin/Release/hauldeck.dll
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ game-plugin ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/**/*
+          generate_release_notes: true

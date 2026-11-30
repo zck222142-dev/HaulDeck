@@ -1,0 +1,16 @@
+# Build output
+build/
+bin/
+obj/
+out/
+*.user
+*.suo
+.vs/
+.vscode/
+
+# Downloaded SCS SDK (never commit it)
+third_party/
+
+# OS
+Thumbs.db
+.DS_Store

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HaulDeck — stream deck control for ETS2 &amp; ATS</title>
+<meta name="description" content="Control Euro Truck Simulator 2 and American Truck Simulator from your stream deck, even when the game runs on another PC.">
+<style>
+  :root {
+    --bg: #12100e; --panel: #1c1916; --line: #2e2924; --text: #ece6dc; --muted: #a39a8c;
+    --amber: #f2a541; --amber-dim: #8a5c1f; --green: #4caf6a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 72px 0 48px; border-bottom: 1px solid var(--line); }
+  .badge {
+    display: inline-block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--amber); border: 1px solid var(--amber-dim); border-radius: 999px; padding: 4px 12px;
+  }
+  h1 { font-size: clamp(40px, 7vw, 72px); line-height: 1.05; margin: 20px 0 12px; letter-spacing: -.02em; }
+  h1 span { color: var(--amber); }
+  .lede { font-size: 20px; color: var(--muted); max-width: 640px; margin: 0 0 32px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    display: inline-block; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 14px 22px;
+  }
+  .btn-primary { background: var(--amber); color: #1a1205; }
+  .btn-primary[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+  .btn-ghost { color: var(--text); border: 1px solid var(--line); }
+  .note { color: var(--muted); font-size: 14px; }
+
+  .deck {
+    margin: 48px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; max-width: 420px;
+  }
+  .key {
+    aspect-ratio: 1; border-radius: 10px; background: #26221e; border: 1px solid var(--line);
+    display: grid; place-items: center; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted);
+  }
+  .key.on { background: #1f3b27; border-color: #2f6a40; color: #bfe8c9; }
+  .key.speed { color: var(--amber); font-size: 20px; line-height: 1.1; }
+  .key.speed small { display: block; font-size: 11px; color: var(--muted); }
+
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  h2 { font-size: 28px; margin: 0 0 24px; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; counter-reset: s; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .step::before {
+    counter-increment: s; content: counter(s); display: grid; place-items: center;
+    width: 28px; height: 28px; border-radius: 50%; background: var(--amber); color: #1a1205; font-weight: 700; margin-bottom: 12px;
+  }
+  .step h3 { margin: 0 0 6px; font-size: 17px; }
+  .step p { margin: 0; color: var(--muted); font-size: 15px; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px 40px; }
+  .features h3 { margin: 0 0 4px; font-size: 17px; }
+  .features p { margin: 0; color: var(--muted); }
+  footer { padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+  footer a { color: var(--text); }
+  @media (max-width: 520px) { header { padding-top: 48px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="badge">Early development</span>
+    <h1>Haul<span>Deck</span></h1>
+    <p class="lede">Run your truck from a stream deck. Lights, brakes, cruise, trailer and suspension, with live status, even when the game is on another PC.</p>
+    <div class="cta">
+      <a class="btn btn-primary" id="download" href="https://github.com/zck222142-dev/HaulDeck/releases/latest" aria-disabled="true">Download for Windows</a>
+      <a class="btn btn-ghost" href="https://github.com/zck222142-dev/HaulDeck">View on GitHub</a>
+    </div>
+    <p class="note" id="release-note">First release coming soon.</p>
+
+    <div class="deck" aria-hidden="true">
+      <div class="key speed">62<small>mph</small></div>
+      <div class="key on">Lights</div>
+      <div class="key">High Beam</div>
+      <div class="key">Hazards</div>
+      <div class="key on">Engine</div>
+      <div class="key">Park Brake</div>
+      <div class="key on">Cruise</div>
+      <div class="key on">Trailer</div>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>Setup takes a couple of minutes</h2>
+    <div class="steps">
+      <div class="step"><h3>Install on both PCs</h3><p>One installer for the game PC and the deck PC.</p></div>
+      <div class="step"><h3>Pick a role</h3><p><b>Host</b> runs the game (ETS2 or ATS). <b>Client</b> has the stream deck.</p></div>
+      <div class="step"><h3>Connect</h3><p>The two PCs find each other on your network. Confirm a pairing code once.</p></div>
+      <div class="step"><h3>Choose a layout</h3><p>Essentials, Full Cockpit or Heavy Haul, or build your own. Applied to your deck automatically.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>What it does</h2>
+    <div class="features">
+      <div><h3>Live status on every key</h3><p>Keys light up from real telemetry, so you can see if the parking brake is on or the trailer is attached.</p></div>
+      <div><h3>Straight into the game</h3><p>Uses SCS's official input SDK. No faked key presses, and the game doesn't need focus.</p></div>
+      <div><h3>Game on a handheld, deck on the desk</h3><p>Built for setups like a ROG Ally running the game with the deck on your main PC.</p></div>
+      <div><h3>Radio dial</h3><p>Control your music app's volume separately from the game.</p></div>
+      <div><h3>Supported decks</h3><p>Razer Stream Controller and Loupedeck first. More brands later.</p></div>
+      <div><h3>Free and open source</h3><p>MIT licensed and built on official SDKs only.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    HaulDeck is a fan project and isn't affiliated with SCS Software, Razer, Logitech/Loupedeck or Elgato.
+    · <a href="https://github.com/zck222142-dev/HaulDeck">Source on GitHub</a>
+  </div>
+</footer>
+
+<script>
+  // Enable the download button once a release exists.
+  fetch("https://api.github.com/repos/zck222142-dev/HaulDeck/releases/latest")
+    .then(r => r.ok ? r.json() : null)
+    .then(rel => {
+      if (!rel || !rel.tag_name) return;
+      const btn = document.getElementById("download");
+      btn.removeAttribute("aria-disabled");
+      btn.textContent = "Download " + rel.tag_name;
+      document.getElementById("release-note").textContent = "Latest release: " + rel.tag_name;
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>
