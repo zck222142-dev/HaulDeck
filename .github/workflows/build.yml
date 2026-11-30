@@ -1,14 +1,16 @@
 name: Build
 
+# Releases: change the number in the VERSION file and push to main.
+# If no release exists for that version yet, one is published automatically,
+# and every installed HaulDeck offers it through its Update button.
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to publish releases on version tags
+  contents: write   # needed to publish releases
 
 env:
   SCS_SDK_URL: https://download.eurotrucksimulator2.com/scs_sdk_1_17.zip
@@ -60,11 +62,10 @@ jobs:
           name: hauldeck-game-plugin
           path: src/HaulDeck.App/Embedded
 
-      - name: Work out version
+      - name: Read version
         shell: pwsh
         run: |
-          $ver = "0.0.0"
-          if ("${{ github.ref }}" -like "refs/tags/v*") { $ver = "${{ github.ref_name }}".TrimStart('v') }
+          $ver = (Get-Content VERSION -Raw).Trim()
           "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Version: $ver"
 
@@ -78,18 +79,40 @@ jobs:
           path: publish/HaulDeck.exe
 
   release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish release (when VERSION changes)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [ game-plugin, app ]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Is this version already released?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$VER is already released, nothing to publish."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Publishing v$VER."
+          fi
+
       - uses: actions/download-artifact@v4
+        if: steps.check.outputs.exists == 'false'
         with:
           path: dist
 
       - name: Create GitHub release
+        if: steps.check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.check.outputs.tag }}
+          name: HaulDeck ${{ steps.check.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: |
             dist/hauldeck-app/HaulDeck.exe
             dist/hauldeck-game-plugin/hauldeck.dll

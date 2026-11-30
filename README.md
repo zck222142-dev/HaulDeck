@@ -38,11 +38,18 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 - [x] Repo, automatic builds
 - [x] Game plugin: telemetry, input device, local bridge
-- [ ] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing
+- [x] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing, one-press updates
 - [ ] Razer Stream Controller / Loupedeck plugin, three premade layouts + custom
 - [ ] Radio dial (per-app volume)
 - [ ] Map on a second monitor
 - [ ] More decks (Elgato Stream Deck, …)
+
+## Releasing a new version
+
+1. Change the number in the `VERSION` file (for example `0.1.0` → `0.2.0`).
+2. Push to `main`.
+
+GitHub builds everything and publishes the release. Every installed copy of HaulDeck then shows an **Update now** button.
 
 ## Building from source
 
