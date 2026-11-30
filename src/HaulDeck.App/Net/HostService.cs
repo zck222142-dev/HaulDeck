@@ -1,0 +1,297 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace HaulDeck.Net
+{
+    /// <summary>
+    /// Runs on the game PC.
+    ///  * Game link: connects to the game plugin on 127.0.0.1:47801.
+    ///  * LAN server: the deck PC connects on TCP 47800. New devices must enter the
+    ///    4-digit pairing code shown here; after that they reconnect with a saved token.
+    ///  * Discovery: answers "who's there?" broadcasts on UDP 47802.
+    /// Everything the game sends is relayed to the paired client; presses go the other way.
+    /// </summary>
+    public sealed class HostService : IDisposable
+    {
+        public event Action StatusChanged;
+
+        public bool GameConnected { get; private set; }
+        public string GameId { get; private set; } = "";
+        public string ClientName { get; private set; }          // null = no deck connected
+        public string PairingCode { get; private set; }         // non-null while a new device is pairing
+        public string PairingDeviceName { get; private set; }
+        public TruckState LastState { get; private set; }
+        public string ListenError { get; private set; }
+
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        private LineConnection _game;
+        private LineConnection _client;
+        private TcpListener _listener;
+        private UdpClient _discovery;
+        private string _lastHello;
+        private string _lastStateLine;
+
+        public void Start()
+        {
+            _ = Task.Run(GameLoop);
+            _ = Task.Run(ListenLoop);
+            _ = Task.Run(DiscoveryLoop);
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            try { _listener?.Stop(); } catch { }
+            try { _discovery?.Close(); } catch { }
+            _game?.Dispose();
+            _client?.Dispose();
+        }
+
+        private void Raise() { try { StatusChanged?.Invoke(); } catch { } }
+
+        // ================= game plugin =================
+
+        private async Task GameLoop()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var tcp = new TcpClient();
+                    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+                        await tcp.ConnectAsync(IPAddress.Loopback, AppInfo.GamePluginPort, timeout.Token).ConfigureAwait(false);
+
+                    _game = new LineConnection(tcp);
+                    GameConnected = true;
+                    Raise();
+                    Log.Write("Connected to game plugin");
+
+                    while (!_cts.IsCancellationRequested)
+                    {
+                        var line = await _game.ReadLineAsync(TimeSpan.FromSeconds(5), _cts.Token).ConfigureAwait(false);
+                        if (line == null) break;
+                        OnGameLine(line);
+                    }
+                }
+                catch { /* game not running yet */ }
+
+                if (GameConnected)
+                {
+                    GameConnected = false;
+                    LastState = null;
+                    _lastStateLine = null;
+                    _client?.Send(new { type = "game", connected = false });
+                    Raise();
+                    Log.Write("Game plugin disconnected");
+                }
+                _game?.Dispose();
+                try { await Task.Delay(2000, _cts.Token).ConfigureAwait(false); } catch { return; }
+            }
+        }
+
+        private void OnGameLine(string line)
+        {
+            var type = LineConnection.TypeOf(line, out var doc);
+            using (doc)
+            {
+                if (type == "hello")
+                {
+                    _lastHello = line;
+                    GameId = LineConnection.Str(doc, "game") ?? "";
+                    Raise();
+                }
+                else if (type == "state")
+                {
+                    _lastStateLine = line;
+                    var s = TruckState.Parse(line);
+                    if (s != null) LastState = s;
+                    Raise();
+                }
+            }
+            _client?.Send(line);   // relay to the deck PC as-is
+        }
+
+        // ================= LAN server =================
+
+        private async Task ListenLoop()
+        {
+            try
+            {
+                _listener = new TcpListener(IPAddress.Any, AppInfo.LanPort);
+                _listener.Start();
+            }
+            catch (Exception ex)
+            {
+                ListenError = $"Port {AppInfo.LanPort} is busy ({ex.Message}). Is another copy of HaulDeck running?";
+                Log.Write(ListenError);
+                Raise();
+                return;
+            }
+
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient tcp;
+                try { tcp = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false); }
+                catch { if (_cts.IsCancellationRequested) return; continue; }
+                _ = Task.Run(() => HandleClient(new LineConnection(tcp)));
+            }
+        }
+
+        private async Task HandleClient(LineConnection conn)
+        {
+            var settings = Settings.Current;
+            var first = await conn.ReadLineAsync(TimeSpan.FromSeconds(10), _cts.Token).ConfigureAwait(false);
+            if (first == null) return;
+
+            string clientId, clientName, token;
+            using (var helloDoc = LineConnection.TypeOf(first, out var d) == "hello" ? d : null)
+            {
+                if (helloDoc == null) { d?.Dispose(); conn.Dispose(); return; }
+                clientId = LineConnection.Str(helloDoc, "clientId") ?? "";
+                clientName = LineConnection.Str(helloDoc, "clientName") ?? conn.RemoteAddress;
+                token = LineConnection.Str(helloDoc, "token") ?? "";
+            }
+
+            var known = settings.PairedClients.FirstOrDefault(p => p.ClientId == clientId && !string.IsNullOrEmpty(p.Token));
+            bool trusted = known != null && FixedTimeEquals(known.Token, token);
+
+            if (!trusted)
+            {
+                trusted = await PairAsync(conn, clientId, clientName).ConfigureAwait(false);
+                if (!trusted) { conn.Dispose(); return; }
+            }
+
+            // Newest connection wins.
+            _client?.Dispose();
+            _client = conn;
+            ClientName = clientName;
+            Raise();
+            Log.Write($"Deck PC connected: {clientName} ({conn.RemoteAddress})");
+
+            conn.Send(new { type = "welcome", hostId = settings.HostId, hostName = Environment.MachineName, game = GameId, gameConnected = GameConnected });
+            if (_lastHello != null) conn.Send(_lastHello);
+            if (_lastStateLine != null) conn.Send(_lastStateLine);
+
+            while (!_cts.IsCancellationRequested && !conn.IsClosed)
+            {
+                var line = await conn.ReadLineAsync(TimeSpan.FromSeconds(15), _cts.Token).ConfigureAwait(false);
+                if (line == null) break;
+                var type = LineConnection.TypeOf(line, out var doc);
+                using (doc)
+                {
+                    if (type == "press") _game?.Send(line);    // same format the plugin expects
+                    // "ping" just keeps the connection alive
+                }
+            }
+
+            if (_client == conn)
+            {
+                _client = null;
+                ClientName = null;
+                Raise();
+                Log.Write("Deck PC disconnected");
+            }
+        }
+
+        private async Task<bool> PairAsync(LineConnection conn, string clientId, string clientName)
+        {
+            var code = RandomNumberGenerator.GetInt32(0, 10000).ToString("D4");
+            PairingCode = code;
+            PairingDeviceName = clientName;
+            Raise();
+            conn.Send(new { type = "pair_required", hostName = Environment.MachineName });
+
+            try
+            {
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    var line = await conn.ReadLineAsync(TimeSpan.FromMinutes(3), _cts.Token).ConfigureAwait(false);
+                    if (line == null) return false;
+                    var type = LineConnection.TypeOf(line, out var doc);
+                    string sent;
+                    using (doc) sent = type == "pair" ? LineConnection.Str(doc, "code") : null;
+                    if (sent == null) continue;
+
+                    if (FixedTimeEquals(sent.Trim(), code))
+                    {
+                        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+                        var s = Settings.Current;
+                        s.PairedClients.RemoveAll(p => p.ClientId == clientId);
+                        s.PairedClients.Add(new PairedClient { ClientId = clientId, Name = clientName, Token = token });
+                        s.SetupDone = true;
+                        s.Save();
+                        conn.Send(new { type = "paired", token, hostId = s.HostId, hostName = Environment.MachineName });
+                        Log.Write($"Paired with {clientName}");
+                        return true;
+                    }
+                    conn.Send(new { type = "pair_failed", attemptsLeft = 4 - attempt });
+                }
+                return false;
+            }
+            finally
+            {
+                PairingCode = null;
+                PairingDeviceName = null;
+                Raise();
+            }
+        }
+
+        private static bool FixedTimeEquals(string a, string b) =>
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a ?? ""), Encoding.UTF8.GetBytes(b ?? ""));
+
+        public void ForgetClients()
+        {
+            var s = Settings.Current;
+            s.PairedClients.Clear();
+            s.Save();
+            _client?.Dispose();
+        }
+
+        // ================= discovery =================
+
+        private async Task DiscoveryLoop()
+        {
+            try
+            {
+                _discovery = new UdpClient(new IPEndPoint(IPAddress.Any, AppInfo.DiscoveryPort)) { EnableBroadcast = true };
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Discovery unavailable: " + ex.Message);
+                return;
+            }
+
+            while (!_cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var msg = await _discovery.ReceiveAsync(_cts.Token).ConfigureAwait(false);
+                    var text = Encoding.UTF8.GetString(msg.Buffer);
+                    if (text != Discovery.Probe) continue;
+
+                    var reply = JsonSerializer.Serialize(new
+                    {
+                        type = "hauldeck_host",
+                        hostId = Settings.Current.HostId,
+                        name = Environment.MachineName,
+                        port = AppInfo.LanPort,
+                        game = Settings.Current.Game,
+                        version = AppInfo.Version.ToString(3),
+                    });
+                    var bytes = Encoding.UTF8.GetBytes(reply);
+                    await _discovery.SendAsync(bytes, bytes.Length, msg.RemoteEndPoint).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (ObjectDisposedException) { return; }
+                catch (Exception ex) { Log.Write("Discovery error: " + ex.Message); }
+            }
+        }
+    }
+}

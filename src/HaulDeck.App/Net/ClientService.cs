@@ -1,0 +1,328 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace HaulDeck.Net
+{
+    public enum LinkState { Idle, Connecting, NeedsPairingCode, Connected, Failed }
+
+    /// <summary>
+    /// Runs on the deck PC.
+    ///  * Connects to the Host over the LAN (pairing code the first time, saved token after).
+    ///  * Serves the deck plugin on 127.0.0.1:47803: sends it the chosen layout and live truck
+    ///    state, and forwards its button presses to the Host.
+    /// </summary>
+    public sealed class ClientService : IDisposable
+    {
+        public event Action StatusChanged;
+
+        public LinkState State { get; private set; } = LinkState.Idle;
+        public string StatusText { get; private set; } = "";
+        public string HostName { get; private set; } = "";
+        public bool GameConnected { get; private set; }
+        public TruckState LastState { get; private set; }
+        public bool DeckPluginConnected => _decks.Any(d => !d.IsClosed);
+        public string LastPairError { get; private set; }
+
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        private readonly List<LineConnection> _decks = new List<LineConnection>();
+        private readonly object _decksLock = new object();
+        private LineConnection _host;
+        private CancellationTokenSource _linkCts;
+        private TaskCompletionSource<string> _pairCode;
+        private string _lastStateLine;
+
+        public void Start()
+        {
+            _ = Task.Run(DeckServerLoop);
+            var s = Settings.Current;
+            if (!string.IsNullOrEmpty(s.PairToken) && !string.IsNullOrEmpty(s.PairedHostAddress))
+                ConnectTo(s.PairedHostAddress, AppInfo.LanPort, s.PairedHostName);
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _linkCts?.Cancel();
+            _host?.Dispose();
+            lock (_decksLock) foreach (var d in _decks) d.Dispose();
+        }
+
+        private void Set(LinkState state, string text)
+        {
+            State = state;
+            StatusText = text;
+            Raise();
+        }
+
+        private void Raise() { try { StatusChanged?.Invoke(); } catch { } }
+
+        // ================= host link =================
+
+        /// <summary>Starts (or restarts) a connection that keeps retrying until cancelled.</summary>
+        public void ConnectTo(string address, int port, string displayName)
+        {
+            _linkCts?.Cancel();
+            _host?.Dispose();
+            _linkCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            var ct = _linkCts.Token;
+            HostName = string.IsNullOrEmpty(displayName) ? address : displayName;
+            _ = Task.Run(() => LinkLoop(address, port, ct));
+        }
+
+        public void SubmitPairingCode(string code) => _pairCode?.TrySetResult(code);
+
+        private async Task LinkLoop(string address, int port, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                Set(LinkState.Connecting, $"Connecting to {HostName}…");
+                bool hardFail = false;
+                try
+                {
+                    var tcp = new TcpClient();
+                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                        await tcp.ConnectAsync(address, port, timeout.Token).ConfigureAwait(false);
+                    }
+                    _host = new LineConnection(tcp);
+                    hardFail = !await RunSessionAsync(_host, address, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    Log.Write("Host connect failed: " + ex.Message);
+                }
+
+                _host?.Dispose();
+                GameConnected = false;
+                LastState = null;
+                _lastStateLine = null;
+                BroadcastToDecks(JsonSerializer.Serialize(new { type = "link", connected = false }));
+
+                if (hardFail)
+                {
+                    Set(LinkState.Failed, LastPairError ?? "Pairing was cancelled.");
+                    return;   // wait for the user to try again
+                }
+                Set(LinkState.Connecting, $"Can't reach {HostName}. Retrying…");
+                try { await Task.Delay(3000, ct).ConfigureAwait(false); } catch { return; }
+            }
+        }
+
+        /// <summary>Returns false if pairing failed (don't auto-retry), true for normal disconnects.</summary>
+        private async Task<bool> RunSessionAsync(LineConnection conn, string address, CancellationToken ct)
+        {
+            var s = Settings.Current;
+            conn.Send(new { type = "hello", clientId = s.ClientId, clientName = Environment.MachineName, token = s.PairToken, version = AppInfo.Version.ToString(3) });
+
+            using var pingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _ = Task.Run(async () =>
+            {
+                while (!pingCts.IsCancellationRequested && !conn.IsClosed)
+                {
+                    try { await Task.Delay(5000, pingCts.Token).ConfigureAwait(false); } catch { return; }
+                    conn.Send("{\"type\":\"ping\"}");
+                }
+            });
+
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    // While waiting for the user to type a code there is no traffic, so allow a long wait.
+                    var timeout = State == LinkState.NeedsPairingCode ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(10);
+                    var line = await conn.ReadLineAsync(timeout, ct).ConfigureAwait(false);
+                    if (line == null) return true;
+
+                    var type = LineConnection.TypeOf(line, out var doc);
+                    using (doc)
+                    {
+                        switch (type)
+                        {
+                            case "pair_required":
+                                LastPairError = null;
+                                var code = await AskForCodeAsync(ct).ConfigureAwait(false);
+                                if (code == null) { LastPairError = "Pairing was cancelled."; return false; }
+                                conn.Send(new { type = "pair", code });
+                                Set(LinkState.Connecting, "Checking code…");
+                                break;
+
+                            case "pair_failed":
+                                var left = doc.RootElement.TryGetProperty("attemptsLeft", out var a) ? a.GetInt32() : 0;
+                                if (left <= 0) { LastPairError = "Too many wrong codes. Try again."; return false; }
+                                LastPairError = $"That code didn't match. {left} tries left.";
+                                var retry = await AskForCodeAsync(ct).ConfigureAwait(false);
+                                if (retry == null) { LastPairError = "Pairing was cancelled."; return false; }
+                                conn.Send(new { type = "pair", code = retry });
+                                Set(LinkState.Connecting, "Checking code…");
+                                break;
+
+                            case "paired":
+                                s.PairToken = LineConnection.Str(doc, "token") ?? "";
+                                s.PairedHostId = LineConnection.Str(doc, "hostId") ?? "";
+                                s.PairedHostName = LineConnection.Str(doc, "hostName") ?? HostName;
+                                s.PairedHostAddress = address;
+                                s.Save();
+                                HostName = s.PairedHostName;
+                                break;
+
+                            case "welcome":
+                                HostName = LineConnection.Str(doc, "hostName") ?? HostName;
+                                GameConnected = doc.RootElement.TryGetProperty("gameConnected", out var gc) && gc.GetBoolean();
+                                if (s.PairedHostAddress != address) { s.PairedHostAddress = address; s.Save(); }
+                                Set(LinkState.Connected, $"Connected to {HostName}");
+                                BroadcastToDecks(JsonSerializer.Serialize(new { type = "link", connected = true, hostName = HostName }));
+                                break;
+
+                            case "game":
+                                GameConnected = doc.RootElement.TryGetProperty("connected", out var c) && c.GetBoolean();
+                                Raise();
+                                BroadcastToDecks(line);
+                                break;
+
+                            case "hello":     // game plugin hello, relayed by the host
+                                GameConnected = true;
+                                Raise();
+                                BroadcastToDecks(line);
+                                break;
+
+                            case "state":
+                                GameConnected = true;
+                                _lastStateLine = line;
+                                LastState = TruckState.Parse(line) ?? LastState;
+                                Raise();
+                                BroadcastToDecks(line);
+                                break;
+                        }
+                    }
+                }
+                return true;
+            }
+            finally
+            {
+                pingCts.Cancel();
+            }
+        }
+
+        private async Task<string> AskForCodeAsync(CancellationToken ct)
+        {
+            _pairCode = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Set(LinkState.NeedsPairingCode, "Enter the 4-digit code shown on the game PC.");
+            using (ct.Register(() => _pairCode.TrySetResult(null)))
+                return await _pairCode.Task.ConfigureAwait(false);
+        }
+
+        public void CancelPairing() => _pairCode?.TrySetResult(null);
+
+        public void Forget()
+        {
+            _linkCts?.Cancel();
+            _host?.Dispose();
+            var s = Settings.Current;
+            s.PairToken = "";
+            s.PairedHostId = "";
+            s.PairedHostAddress = "";
+            s.PairedHostName = "";
+            s.Save();
+            Set(LinkState.Idle, "");
+        }
+
+        public bool Press(string action)
+        {
+            var host = _host;
+            if (host == null || host.IsClosed || State != LinkState.Connected) return false;
+            return host.Send(new { type = "press", action });
+        }
+
+        // ================= deck plugin server (localhost) =================
+
+        private async Task DeckServerLoop()
+        {
+            TcpListener listener;
+            try
+            {
+                listener = new TcpListener(IPAddress.Loopback, AppInfo.DeckPort);
+                listener.Start();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Deck port unavailable: " + ex.Message);
+                return;
+            }
+
+            using (_cts.Token.Register(() => { try { listener.Stop(); } catch { } }))
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    TcpClient tcp;
+                    try { tcp = await listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false); }
+                    catch { if (_cts.IsCancellationRequested) return; continue; }
+                    _ = Task.Run(() => HandleDeck(new LineConnection(tcp)));
+                }
+            }
+        }
+
+        private async Task HandleDeck(LineConnection deck)
+        {
+            lock (_decksLock) _decks.Add(deck);
+            Raise();
+            SendLayout(deck);
+            deck.Send(JsonSerializer.Serialize(new { type = "link", connected = State == LinkState.Connected, hostName = HostName }));
+            if (_lastStateLine != null) deck.Send(_lastStateLine);
+
+            while (!_cts.IsCancellationRequested && !deck.IsClosed)
+            {
+                var line = await deck.ReadLineAsync(TimeSpan.FromMinutes(10), _cts.Token).ConfigureAwait(false);
+                if (line == null) break;
+                var type = LineConnection.TypeOf(line, out var doc);
+                using (doc)
+                {
+                    if (type == "press")
+                    {
+                        var action = LineConnection.Str(doc, "action");
+                        if (!string.IsNullOrEmpty(action)) Press(action);
+                    }
+                }
+            }
+
+            lock (_decksLock) _decks.Remove(deck);
+            Raise();
+        }
+
+        private void SendLayout(LineConnection deck)
+        {
+            var s = Settings.Current;
+            var actions = Catalog.ActionsForCurrentLayout();
+            deck.Send(JsonSerializer.Serialize(new
+            {
+                type = "layout",
+                layout = s.Layout,
+                deck = s.DeckBrand,
+                model = s.DeckModel,
+                actions = actions.ToArray(),
+            }));
+        }
+
+        /// <summary>Call after the user changes layout so the deck plugin rebuilds its buttons.</summary>
+        public void PushLayout()
+        {
+            LineConnection[] decks;
+            lock (_decksLock) decks = _decks.ToArray();
+            foreach (var d in decks) SendLayout(d);
+        }
+
+        private void BroadcastToDecks(string line)
+        {
+            LineConnection[] decks;
+            lock (_decksLock) decks = _decks.ToArray();
+            foreach (var d in decks) d.Send(line);
+        }
+    }
+}

@@ -128,6 +128,7 @@
       if (!rel || !rel.tag_name) return;
       const btn = document.getElementById("download");
       btn.removeAttribute("aria-disabled");
+      btn.href = "https://github.com/zck222142-dev/HaulDeck/releases/latest/download/HaulDeck.exe";
       btn.textContent = "Download " + rel.tag_name;
       document.getElementById("release-note").textContent = "Latest release: " + rel.tag_name;
     })

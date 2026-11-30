@@ -1,0 +1,242 @@
+using System;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Shapes;
+using HaulDeck.Net;
+using HaulDeck.Services;
+
+namespace HaulDeck.UI.Pages
+{
+    /// <summary>Shared bits for both dashboards: settings and maintenance buttons.</summary>
+    internal static class DashboardParts
+    {
+        public static UIElement GeneralSettings(MainWindow main, Action forget, string forgetLabel)
+        {
+            var s = Settings.Current;
+            var autostart = Ui.Check("Start HaulDeck with Windows", s.StartWithWindows);
+            autostart.Click += (_, __) =>
+            {
+                s.StartWithWindows = autostart.IsChecked == true;
+                s.Save();
+                try { Autostart.Set(s.StartWithWindows); } catch (Exception ex) { Log.Write("Autostart: " + ex.Message); }
+            };
+            var updates = Ui.Check("Check for updates when HaulDeck starts", s.CheckForUpdates);
+            updates.Click += (_, __) => { s.CheckForUpdates = updates.IsChecked == true; s.Save(); };
+
+            return Ui.Stack(
+                Ui.Heading("Settings"),
+                Ui.Card(Ui.Stack(
+                    autostart,
+                    updates,
+                    Ui.Row(
+                        Ui.Secondary("Check for updates", () => _ = main.CheckForUpdateAsync(userAsked: true)),
+                        Ui.Secondary(forgetLabel, () =>
+                        {
+                            if (MessageBox.Show(main, "You'll need to enter a new pairing code next time. Continue?", "HaulDeck",
+                                    MessageBoxButton.YesNo) == MessageBoxResult.Yes) forget();
+                        }),
+                        Ui.Secondary("Start setup over", () =>
+                        {
+                            if (MessageBox.Show(main, "Go back to the first setup question?", "HaulDeck", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                                main.StartOver();
+                        })))));
+        }
+    }
+
+    // =====================================================================
+    // Host dashboard
+    // =====================================================================
+    public sealed class HostDashboardPage : PageBase
+    {
+        private readonly TextBlock _gameText, _deckText, _pluginText;
+        private readonly Ellipse _gameDot, _deckDot, _pluginDot;
+        private readonly TextBlock _speed = new TextBlock { FontSize = 40, FontWeight = FontWeights.Bold, Foreground = Ui.Amber };
+        private readonly Border _codeCard;
+        private readonly TextBlock _code = new TextBlock { FontSize = 44, FontWeight = FontWeights.Bold, Foreground = Ui.Amber };
+        private readonly StackPanel _pluginActions = new StackPanel();
+
+        public HostDashboardPage(MainWindow main) : base(main)
+        {
+            var s = Settings.Current;
+            var game = GameInstaller.Get(s.Game);
+
+            _codeCard = Ui.Card(Ui.Stack(Ui.Body("A new deck PC wants to pair. Type this code on it:", Ui.Text), _code));
+            _codeCard.Visibility = Visibility.Collapsed;
+
+            Content = Ui.Stack(
+                Ui.Title("Host: " + game.Name),
+                Ui.Subtitle("Leave HaulDeck open while you drive. Minimizing it is fine."),
+                Ui.Card(Ui.Stack(
+                    Ui.Status(out _gameText, out _gameDot),
+                    Ui.Status(out _deckText, out _deckDot),
+                    Ui.Status(out _pluginText, out _pluginDot),
+                    _pluginActions)),
+                _codeCard,
+                Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
+                DashboardParts.GeneralSettings(main, () => main.Host?.ForgetClients(), "Forget paired decks"));
+
+            CheckPlugin(autoUpdate: true);
+        }
+
+        protected override void OnShown()
+        {
+            Main.Host.StatusChanged += RefreshSoon;
+            RefreshEvery(TimeSpan.FromSeconds(3));   // picks up the game starting/stopping for the plugin check
+        }
+
+        protected override void OnHidden() { if (Main.Host != null) Main.Host.StatusChanged -= RefreshSoon; }
+
+        private string _pluginNote = "";
+
+        /// <summary>Keeps the game plugin in step with this version of HaulDeck.</summary>
+        private void CheckPlugin(bool autoUpdate)
+        {
+            var s = Settings.Current;
+            var game = GameInstaller.Get(s.Game);
+            _pluginActions.Children.Clear();
+
+            if (!GameInstaller.IsGameFolder(s.GameFolder))
+            {
+                _pluginNote = "Game folder not found";
+                _pluginActions.Children.Add(Ui.Row(Ui.Secondary("Choose game again", () => { s.Game = ""; s.Save(); Main.Continue(); })));
+                return;
+            }
+            if (!autoUpdate) return;
+
+            var result = GameInstaller.InstallPlugin(s.GameFolder, game);
+            _pluginNote = result switch
+            {
+                PluginInstallResult.Installed => "Game plugin updated",
+                PluginInstallResult.AlreadyUpToDate => "Game plugin installed",
+                PluginInstallResult.GameRunning => $"Plugin update waiting: restart {game.Name} to finish",
+                PluginInstallResult.NoEmbeddedPlugin => GameInstaller.IsPluginInstalled(s.GameFolder) ? "Game plugin installed (dev build)" : "No game plugin in this dev build",
+                _ => "Couldn't update the game plugin",
+            };
+            if (result == PluginInstallResult.GameRunning || result == PluginInstallResult.Failed)
+                _pluginActions.Children.Add(Ui.Row(Ui.Secondary("Try again", () => { CheckPlugin(true); Refresh(); })));
+        }
+
+        protected override void Refresh()
+        {
+            var host = Main.Host;
+            if (host == null) return;
+            var game = GameInstaller.Get(Settings.Current.Game);
+
+            _gameDot.Fill = host.GameConnected ? Ui.Green : Ui.Muted;
+            _gameText.Text = host.GameConnected ? $"{game.Name} connected" : $"Waiting for {game.Name}";
+
+            _deckDot.Fill = host.ClientName != null ? Ui.Green : Ui.Muted;
+            _deckText.Text = host.ClientName != null ? $"Deck PC connected: {host.ClientName}" : "Deck PC not connected";
+
+            _pluginDot.Fill = _pluginNote.StartsWith("Game plugin") ? Ui.Green : Ui.Amber;
+            _pluginText.Text = _pluginNote;
+
+            _codeCard.Visibility = host.PairingCode != null ? Visibility.Visible : Visibility.Collapsed;
+            _code.Text = host.PairingCode ?? "";
+
+            var st = host.LastState;
+            _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";
+        }
+    }
+
+    // =====================================================================
+    // Client dashboard (with a test pad so you can try it without the deck plugin)
+    // =====================================================================
+    public sealed class ClientDashboardPage : PageBase
+    {
+        private readonly TextBlock _linkText, _gameText, _deckText;
+        private readonly Ellipse _linkDot, _gameDot, _deckDot;
+        private readonly WrapPanel _pad = new WrapPanel();
+        private readonly TextBlock _speed = new TextBlock { FontSize = 40, FontWeight = FontWeights.Bold, Foreground = Ui.Amber };
+
+        public ClientDashboardPage(MainWindow main) : base(main)
+        {
+            var s = Settings.Current;
+            var brand = DeckDetector.Get(s.DeckBrand);
+            var layoutName = s.Layout == "custom" ? "Custom" : Catalog.Presets.FirstOrDefault(p => p.Id == s.Layout)?.Name ?? s.Layout;
+
+            BuildPad();
+
+            Content = Ui.Stack(
+                Ui.Title("Client: " + (brand != null ? $"{brand.Name} {s.DeckModel}" : "deck")),
+                Ui.Subtitle($"Layout: {layoutName}. Leave HaulDeck open while you drive."),
+                Ui.Card(Ui.Stack(
+                    Ui.Status(out _linkText, out _linkDot),
+                    Ui.Status(out _gameText, out _gameDot),
+                    Ui.Status(out _deckText, out _deckDot))),
+                Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
+                Ui.Heading("Test pad"),
+                Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
+                _pad,
+                Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main)))),
+                DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
+        }
+
+        private void BuildPad()
+        {
+            _pad.Children.Clear();
+            foreach (var id in Catalog.ActionsForCurrentLayout())
+            {
+                var action = Catalog.Find(id);
+                if (action == null) continue;   // gauges aren't buttons
+                var b = Ui.Secondary(action.Label, () => Main.Client?.Press(action.Id));
+                b.Tag = action.Id;
+                b.Width = 140;
+                b.Height = 64;
+                b.Margin = new Thickness(0, 0, 10, 10);
+                b.FontSize = 13;
+                _pad.Children.Add(b);
+            }
+        }
+
+        protected override void OnShown() => Main.Client.StatusChanged += RefreshSoon;
+        protected override void OnHidden() { if (Main.Client != null) Main.Client.StatusChanged -= RefreshSoon; }
+
+        protected override void Refresh()
+        {
+            var c = Main.Client;
+            if (c == null) return;
+
+            _linkDot.Fill = c.State == LinkState.Connected ? Ui.Green : c.State == LinkState.Failed ? Ui.Red : Ui.Amber;
+            _linkText.Text = c.State == LinkState.Connected ? $"Connected to {c.HostName}" : (string.IsNullOrEmpty(c.StatusText) ? "Not connected" : c.StatusText);
+
+            var gameUp = c.State == LinkState.Connected && c.GameConnected && c.LastState?.SdkActive == true;
+            _gameDot.Fill = gameUp ? Ui.Green : Ui.Muted;
+            _gameText.Text = gameUp ? "Game running" : "Game not running";
+
+            _deckDot.Fill = c.DeckPluginConnected ? Ui.Green : Ui.Muted;
+            _deckText.Text = c.DeckPluginConnected ? "Deck plugin connected" : "Deck plugin not connected yet (coming in the next update)";
+
+            var st = c.LastState;
+            _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";
+
+            foreach (var child in _pad.Children.OfType<Button>())
+            {
+                var on = st != null && IsOn(child.Tag as string, st);
+                child.BorderBrush = on ? Ui.Green : Ui.Line;
+                child.Background = on ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1F, 0x3B, 0x27)) : System.Windows.Media.Brushes.Transparent;
+            }
+        }
+
+        public static bool IsOn(string id, TruckState s) => id switch
+        {
+            "lights" => s.LowBeam || s.LightParking,
+            "high_beam" => s.HighBeam,
+            "hazards" => s.Hazards,
+            "beacon" => s.Beacon,
+            "blinker_left" => s.BlinkerLeft,
+            "blinker_right" => s.BlinkerRight,
+            "engine" => s.Engine,
+            "electric" => s.Electric,
+            "parking_brake" => s.ParkingBrake,
+            "wipers" => s.Wipers,
+            "diff_lock" => s.DiffLock,
+            "cruise" => s.Cruise > 0.1f,
+            "trailer" => s.TrailerConnected,
+            "lift_axle" => s.LiftAxle,
+            "trailer_lift_axle" => s.TrailerLiftAxle,
+            _ => false,
+        };
+    }
+}

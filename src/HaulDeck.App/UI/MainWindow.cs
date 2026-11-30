@@ -1,0 +1,200 @@
+using System;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using HaulDeck.Net;
+using HaulDeck.Services;
+using HaulDeck.UI;
+using HaulDeck.UI.Pages;
+
+namespace HaulDeck
+{
+    /// <summary>The one window. Pages are swapped into the middle; the update bar sits on top.</summary>
+    public sealed class MainWindow : Window
+    {
+        private readonly ContentControl _page = new ContentControl();
+        private readonly Border _updateBar;
+        private readonly TextBlock _updateText;
+        private readonly Button _updateButton;
+        private UpdateInfo _pendingUpdate;
+
+        public HostService Host { get; private set; }
+        public ClientService Client { get; private set; }
+
+        public MainWindow()
+        {
+            Title = "HaulDeck";
+            Width = 760;
+            Height = 640;
+            MinWidth = 600;
+            MinHeight = 500;
+            Background = Ui.Bg;
+            FontFamily = Ui.Font;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            // ---- top bar ----
+            var brand = new TextBlock { FontSize = 20, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            brand.Inlines.Add(new System.Windows.Documents.Run("Haul") { Foreground = Ui.Text });
+            brand.Inlines.Add(new System.Windows.Documents.Run("Deck") { Foreground = Ui.Amber });
+            var version = new TextBlock { Text = AppInfo.VersionText, Foreground = Ui.Muted, FontSize = 12, Margin = new Thickness(10, 6, 0, 0) };
+            var brandRow = new StackPanel { Orientation = Orientation.Horizontal };
+            brandRow.Children.Add(brand);
+            brandRow.Children.Add(version);
+
+            var topBar = new Border
+            {
+                BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(28, 16, 28, 16),
+                Child = brandRow,
+            };
+
+            // ---- update bar (hidden until an update is found) ----
+            _updateText = new TextBlock { Foreground = Ui.AmberDark, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            _updateButton = new Button
+            {
+                Content = "Update now", Margin = new Thickness(16, 0, 0, 0), Padding = new Thickness(14, 6, 14, 6),
+                Background = Ui.AmberDark, Foreground = Ui.Amber, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand,
+            };
+            _updateButton.Click += async (_, __) => await RunUpdateAsync();
+            var updateRow = new StackPanel { Orientation = Orientation.Horizontal };
+            updateRow.Children.Add(_updateText);
+            updateRow.Children.Add(_updateButton);
+            _updateBar = new Border { Background = Ui.Amber, Padding = new Thickness(28, 10, 28, 10), Child = updateRow, Visibility = Visibility.Collapsed };
+
+            // ---- page area ----
+            var scroller = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(28, 24, 28, 28),
+                Content = _page,
+            };
+
+            var root = new DockPanel();
+            DockPanel.SetDock(topBar, Dock.Top);
+            DockPanel.SetDock(_updateBar, Dock.Top);
+            root.Children.Add(topBar);
+            root.Children.Add(_updateBar);
+            root.Children.Add(scroller);
+            Content = root;
+
+            Loaded += async (_, __) =>
+            {
+                StartFlow();
+                await CheckForUpdateAsync(userAsked: false);
+            };
+            Closed += (_, __) =>
+            {
+                Host?.Dispose();
+                Client?.Dispose();
+            };
+        }
+
+        // ================= navigation =================
+
+        public void Show(UIElement page) => _page.Content = page;
+
+        private void StartFlow()
+        {
+            if (!AppInfo.IsInstalled && !SelfInstaller.SkippedThisRun && !SelfInstaller.UserDeclinedInstall)
+            {
+                Show(new InstallPage(this));
+                return;
+            }
+            Continue();
+        }
+
+        /// <summary>Picks the right page from saved settings.</summary>
+        public void Continue()
+        {
+            var s = Settings.Current;
+            if (s.Role == DeviceRole.None) { Show(new RolePage(this)); return; }
+
+            if (s.Role == DeviceRole.Host)
+            {
+                if (string.IsNullOrEmpty(s.Game)) { Show(new HostGamePage(this)); return; }
+                EnsureHost();
+                Show(s.SetupDone ? (UIElement)new HostDashboardPage(this) : new HostConnectPage(this));
+                return;
+            }
+
+            if (string.IsNullOrEmpty(s.DeckBrand)) { Show(new ClientDeckPage(this)); return; }
+            EnsureClient();
+            if (string.IsNullOrEmpty(s.PairToken)) { Show(new ClientConnectPage(this)); return; }
+            if (string.IsNullOrEmpty(s.Layout)) { Show(new LayoutPage(this)); return; }
+            Show(new ClientDashboardPage(this));
+        }
+
+        public void EnsureHost()
+        {
+            if (Host != null) return;
+            Client?.Dispose();
+            Client = null;
+            Host = new HostService();
+            Host.Start();
+        }
+
+        public void EnsureClient()
+        {
+            if (Client != null) return;
+            Host?.Dispose();
+            Host = null;
+            Client = new ClientService();
+            Client.Start();
+        }
+
+        /// <summary>Wipes setup and goes back to the first question.</summary>
+        public void StartOver()
+        {
+            Host?.Dispose(); Host = null;
+            Client?.Dispose(); Client = null;
+            var s = Settings.Current;
+            s.Role = DeviceRole.None;
+            s.SetupDone = false;
+            s.Game = "";
+            s.DeckBrand = "";
+            s.DeckModel = "";
+            s.Layout = "";
+            s.Save();
+            Continue();
+        }
+
+        // ================= updates =================
+
+        public async Task CheckForUpdateAsync(bool userAsked)
+        {
+            if (!userAsked && !Settings.Current.CheckForUpdates) return;
+            var info = await Updater.CheckAsync();
+            if (info == null)
+            {
+                if (userAsked)
+                    MessageBox.Show(this, "Couldn't reach GitHub to check for updates. Check your internet connection.", "HaulDeck");
+                return;
+            }
+            if (!info.IsNewer)
+            {
+                if (userAsked)
+                    MessageBox.Show(this, $"You're up to date ({AppInfo.VersionText}).", "HaulDeck");
+                return;
+            }
+            _pendingUpdate = info;
+            _updateText.Text = $"HaulDeck {info.Tag} is available.";
+            _updateBar.Visibility = Visibility.Visible;
+        }
+
+        private async Task RunUpdateAsync()
+        {
+            if (_pendingUpdate == null) return;
+            _updateButton.IsEnabled = false;
+            _updateButton.Content = "Downloading…";
+            var ok = await Updater.DownloadAndRestartAsync(_pendingUpdate, p =>
+                Dispatcher.Invoke(() => _updateButton.Content = $"Downloading… {p}%"));
+            if (!ok)
+            {
+                _updateButton.IsEnabled = true;
+                _updateButton.Content = "Retry update";
+                MessageBox.Show(this, "The update couldn't be downloaded. Try again in a moment.", "HaulDeck");
+                return;
+            }
+            Application.Current.Shutdown();
+        }
+    }
+}

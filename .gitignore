@@ -14,3 +14,4 @@ third_party/
 # OS
 Thumbs.db
 .DS_Store
+src/HaulDeck.App/Embedded/*.dll
