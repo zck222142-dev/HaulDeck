@@ -2,8 +2,9 @@
 //
 // Built only on the official SCS SDK. It does three things:
 //   1. Telemetry: subscribes to the truck channels HaulDeck shows on the deck.
-//   2. Input:     registers a "HaulDeck" input device so deck presses go straight
-//                 into the game (no key presses, no window focus needed).
+//   2. Input:     registers a semantical "HaulDeck" input device so deck presses
+//                 go straight into the game's controls (no key presses, no
+//                 binding, no window focus needed).
 //   3. Bridge:    a tiny localhost-only TCP server (127.0.0.1:47801) that the
 //                 HaulDeck Host app connects to. One JSON message per line.
 //
@@ -41,45 +42,72 @@
 
 namespace {
 
-constexpr const char* kPluginVersion = "0.1.0";
+constexpr const char* kPluginVersion = "0.2.0";
 constexpr unsigned short kBridgePort = 47801;
 
 using Clock = std::chrono::steady_clock;
 
 // --------------------------------------------------------------------------
-// Actions. The name is what the deck sends; it's also the input name on the
-// game's "HaulDeck" device (lowercase, digits, underscore only).
-// The display name is what you see in the game's controls menu.
+// Actions.
+//   name     = what the deck sends (stable HaulDeck id)
+//   mix      = the game's control name. HaulDeck registers a *semantical*
+//              input device, and the stock controls.sii already wires these
+//              into the game, e.g.
+//                mix light `keyboard.l?0 || ... | semantical.light?0`
+//              so presses work with zero binding by the player.
+//   display  = label (letters, digits, space, dot only)
+// Mix names verified against a stock ATS controls.sii (input_config v32).
 // --------------------------------------------------------------------------
 struct Action {
     const char* name;
+    const char* mix;
     const char* display;
     int defaultHoldMs;
 };
 
 const Action kActions[] = {
-    {"lights",            "HaulDeck Lights",            100},
-    {"high_beam",         "HaulDeck High Beam",         100},
-    {"hazards",           "HaulDeck Hazards",           100},
-    {"beacon",            "HaulDeck Beacon",            100},
-    {"blinker_left",      "HaulDeck Left Blinker",      100},
-    {"blinker_right",     "HaulDeck Right Blinker",     100},
-    {"engine",            "HaulDeck Engine",            100},
-    {"electric",          "HaulDeck Electric",          100},
-    {"parking_brake",     "HaulDeck Parking Brake",     100},
-    {"cruise",            "HaulDeck Cruise Control",    100},
-    {"wipers",            "HaulDeck Wipers",            100},
-    {"horn",              "HaulDeck Horn",              400},
-    {"air_horn",          "HaulDeck Air Horn",          600},
-    {"diff_lock",         "HaulDeck Diff Lock",         100},
-    {"susp_front_up",     "HaulDeck Front Susp Up",     250},
-    {"susp_front_down",   "HaulDeck Front Susp Down",   250},
-    {"susp_rear_up",      "HaulDeck Rear Susp Up",      250},
-    {"susp_rear_down",    "HaulDeck Rear Susp Down",    250},
-    {"susp_reset",        "HaulDeck Susp Reset",        100},
-    {"trailer",           "HaulDeck Trailer Attach",    100},
-    {"lift_axle",         "HaulDeck Lift Axle",         100},
-    {"trailer_lift_axle", "HaulDeck Trailer Lift Axle", 100},
+    // Lights
+    {"lights",            "light",        "Lights",              100},
+    {"high_beam",         "hblight",      "High Beam",           100},
+    {"hazards",           "flasher4way",  "Hazards",             100},
+    {"beacon",            "beacon",       "Beacon",              100},
+    {"blinker_left",      "lblinker",     "Left Blinker",        100},
+    {"blinker_right",     "rblinker",     "Right Blinker",       100},
+    {"light_horn",        "lighthorn",    "Flash Lights",        150},
+    {"cabin_light",       "cabinlight",   "Cabin Light",         100},
+
+    // Truck
+    {"engine",            "engine",       "Engine",              100},
+    {"electric",          "engineelect",  "Electric",            100},
+    {"parking_brake",     "parkingbrake", "Parking Brake",       100},
+    {"wipers",            "wipers",       "Wipers",              100},
+    {"horn",              "horn",         "Horn",                400},
+    {"air_horn",          "airhorn",      "Air Horn",            600},
+    {"diff_lock",         "diflock",      "Diff Lock",           100},
+
+    // Cruise / braking
+    {"cruise",            "cruiectrl",    "Cruise Control",      100},
+    {"cruise_up",         "cruiectrlinc", "Cruise Faster",       100},
+    {"cruise_down",       "cruiectrldec", "Cruise Slower",       100},
+    {"cruise_resume",     "cruiectrlres", "Cruise Resume",       100},
+    {"engine_brake",      "engbraketog",  "Engine Brake",        100},
+    {"retarder_up",       "retarderup",   "Retarder Up",         100},
+    {"retarder_down",     "retarderdown", "Retarder Down",       100},
+    {"trailer_brake",     "trailerbrake", "Trailer Brake",       400},
+
+    // Suspension
+    {"susp_front_up",     "frontsuspup",  "Front Susp Up",       250},
+    {"susp_front_down",   "frontsuspdwn", "Front Susp Down",     250},
+    {"susp_rear_up",      "rearsuspup",   "Rear Susp Up",        250},
+    {"susp_rear_down",    "rearsuspdwn",  "Rear Susp Down",      250},
+    {"susp_reset",        "suspreset",    "Susp Reset",          100},
+
+    // Trailer / axles
+    {"trailer",           "attach",       "Trailer Attach",      100},
+    {"lift_axle",         "liftaxle",     "Lift Axle",           100},
+    {"trailer_lift_axle", "liftaxlet",    "Trailer Lift Axle",   100},
+    {"trailer_susp_up",   "trlrsuspup",   "Trailer Susp Up",     250},
+    {"trailer_susp_down", "trlrsuspdwn",  "Trailer Susp Down",   250},
 };
 constexpr scs_u32_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
 
@@ -469,7 +497,7 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
     static scs_input_device_input_t inputs[kActionCount];
     for (scs_u32_t i = 0; i < kActionCount; ++i) {
         inputs[i] = scs_input_device_input_t{};
-        inputs[i].name = kActions[i].name;
+        inputs[i].name = kActions[i].mix;            // semantical: must equal the game's mix name
         inputs[i].display_name = kActions[i].display;
         inputs[i].value_type = SCS_VALUE_TYPE_bool;
     }
@@ -477,7 +505,8 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
     scs_input_device_t device{};
     device.name = "hauldeck";
     device.display_name = "HaulDeck";
-    device.type = SCS_INPUT_DEVICE_TYPE_generic;   // shows up in Options > Controls for binding
+    // Semantical: inputs feed the game's controls directly (like Steam Input), no binding UI needed.
+    device.type = SCS_INPUT_DEVICE_TYPE_semantical;
     device.input_count = kActionCount;
     device.inputs = inputs;
     device.callback_context = nullptr;
