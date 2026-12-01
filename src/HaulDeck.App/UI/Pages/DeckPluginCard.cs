@@ -55,7 +55,7 @@ namespace HaulDeck.UI.Pages
                 switch (result)
                 {
                     case DeckPluginBuilder.Result.Ok:
-                        status.Text = "Installed! In the Loupedeck app, find the HaulDeck actions and drag them onto your keys.";
+                        status.Text = "Installed! Quit the Loupedeck app (tray icon > Quit), reopen it, then drag the HaulDeck actions onto your keys.";
                         status.Foreground = Ui.Green;
                         break;
                     case DeckPluginBuilder.Result.OkWithoutHold:

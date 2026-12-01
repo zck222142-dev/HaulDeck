@@ -136,7 +136,17 @@ namespace HaulDeck.Services
                     result = Result.OkWithoutHold;
                 }
 
-                // 9. Ask Loupedeck to (re)load it
+                // 9. Install it as a real plugin package. The build only leaves a developer
+                //    shortcut (.link), which current Loupedeck versions don't load: they expect
+                //    the plugin in ...\LogiPluginService\Plugins\HaulDeck.
+                var installed = InstallPackage(project, work, log);
+                if (!installed)
+                {
+                    log("Couldn't place the plugin automatically. Use \"+ Install plugin from file\" in Loupedeck's Add-on Manager");
+                    log("and pick: " + Path.Combine(work, PluginName + ".lplug4"));
+                }
+
+                // 10. Ask Loupedeck to (re)load it
                 log("Asking the Loupedeck software to load HaulDeck…");
                 try { Process.Start(new ProcessStartInfo($"loupedeck://plugin/{PluginName}/reload") { UseShellExecute = true }); }
                 catch { /* older versions: restart the app instead */ }
@@ -144,7 +154,8 @@ namespace HaulDeck.Services
                 var s = Settings.Current;
                 s.DeckPluginVersion = AppInfo.Version.ToString(3);
                 s.Save();
-                log("Done! Open the Loupedeck app: the HaulDeck actions are in the action list. If you don't see them, restart the Loupedeck app.");
+                log("Done! Now quit the Loupedeck app completely (right-click its tray icon > Quit) and open it again.");
+                log("HaulDeck will show in the Add-on Manager, and its actions in the action list.");
                 return result;
             }
             catch (Exception ex)
@@ -153,6 +164,83 @@ namespace HaulDeck.Services
                 Log.Write("Deck plugin build: " + ex);
                 return Result.Failed;
             }
+        }
+
+        private static string PluginsDir => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Logi", "LogiPluginService", "Plugins");
+
+        /// <summary>
+        /// Finds the folder the build's .link file points at, copies it to Plugins\HaulDeck,
+        /// removes the .link, and also packs a .lplug4 installer file as a backup.
+        /// </summary>
+        private static bool InstallPackage(string project, string work, Action<string> log)
+        {
+            try
+            {
+                Directory.CreateDirectory(PluginsDir);
+                string target = null;
+                foreach (var link in Directory.GetFiles(PluginsDir, PluginName + "*.link"))
+                {
+                    var content = File.ReadAllText(link).Trim().Trim('"');
+                    log($"  build shortcut {Path.GetFileName(link)} -> {content}");
+                    if (Directory.Exists(content)) target = content;
+                    try { File.Delete(link); } catch { }
+                }
+
+                // No .link? Look for the build output ourselves.
+                if (target == null)
+                {
+                    var yaml = Directory.GetFiles(project, "LoupedeckPackage.yaml", SearchOption.AllDirectories)
+                        .Where(f => f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .FirstOrDefault();
+                    if (yaml != null) target = Path.GetDirectoryName(Path.GetDirectoryName(yaml));   // .../metadata/LoupedeckPackage.yaml -> package root
+                }
+                if (target == null)
+                {
+                    log("  couldn't find the built plugin package.");
+                    return false;
+                }
+                log("  plugin package: " + target);
+
+                // Backup installer file (.lplug4) for "Install plugin from file".
+                try
+                {
+                    var lplug = Path.Combine(work, PluginName + ".lplug4");
+                    if (File.Exists(lplug)) File.Delete(lplug);
+                    ZipFile.CreateFromDirectory(target, lplug);
+                    log("  installer file: " + lplug);
+                }
+                catch (Exception ex) { log("  (couldn't create the installer file: " + ex.Message + ")"); }
+
+                var dest = Path.Combine(PluginsDir, PluginName);
+                if (Directory.Exists(dest))
+                {
+                    try { Directory.Delete(dest, recursive: true); }
+                    catch
+                    {
+                        log("  The old HaulDeck plugin is in use. Quit the Loupedeck app (right-click its tray icon > Quit) and press Rebuild again.");
+                        return false;
+                    }
+                }
+                CopyDirectory(target, dest);
+                log("  installed to " + dest);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                log("  install failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static void CopyDirectory(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var dir in Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
+                Directory.CreateDirectory(dir.Replace(from, to));
+            foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+                File.Copy(file, file.Replace(from, to), overwrite: true);
         }
 
         private static async Task<string> DownloadSourceAsync(string work, Action<string> log)
