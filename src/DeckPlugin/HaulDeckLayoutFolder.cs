@@ -13,7 +13,6 @@ namespace Loupedeck.HaulDeckPlugin
     public class HaulDeckLayoutFolder : PluginDynamicFolder
     {
         private readonly Dictionary<String, Boolean> _drawn = new Dictionary<String, Boolean>();
-        private readonly Dictionary<String, DateTime> _touchedAt = new Dictionary<String, DateTime>();
         private Boolean _lastOnline;
         private String _lastSpeed = "";
         private Timer _refreshTimer;
@@ -87,7 +86,11 @@ namespace Loupedeck.HaulDeckPlugin
 
         public override void RunCommand(String actionParameter)
         {
-            if (IsPresetKey(actionParameter, out var preset)) { HaulDeckLink.RunPreset(preset.Id); return; }
+            if (IsPresetKey(actionParameter, out var preset))
+            {
+                if (!HaulDeckActions.RecentlyTouched(actionParameter)) HaulDeckLink.RunPreset(preset.Id);
+                return;
+            }
             if (actionParameter.StartsWith(DialPressPrefix)) { HaulDeckLink.PressDial(actionParameter.Substring(DialPressPrefix.Length)); return; }
             if (actionParameter == HaulDeckActions.SpeedGauge)
             {
@@ -96,31 +99,37 @@ namespace Loupedeck.HaulDeckPlugin
                 return;
             }
             if (!HaulDeckActions.ById.ContainsKey(actionParameter)) return;
-            lock (this._touchedAt)
-            {
-                if (this._touchedAt.TryGetValue(actionParameter, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1500)
-                    return;   // already sent as down/up by the touch handler
-            }
-            HaulDeckLink.Press(actionParameter);
+            HaulDeckActions.PressFromCommand(actionParameter);
         }
 
 #if HAULDECK_FOLDER_HOLD
         public override Boolean ProcessTouchEvent(String actionParameter, DeviceTouchEvent touchEvent)
         {
-            if (HaulDeckActions.ById.ContainsKey(actionParameter))
+            // Preset keys run the moment they're touched.
+            if (IsPresetKey(actionParameter, out var preset))
             {
                 if (touchEvent.EventType == DeviceTouchEventType.TouchDown)
                 {
-                    lock (this._touchedAt) this._touchedAt[actionParameter] = DateTime.UtcNow;
-                    HaulDeckLink.Down(actionParameter);
+                    HaulDeckActions.MarkTouched(actionParameter);
+                    HaulDeckLink.RunPreset(preset.Id);
                 }
-                else if (touchEvent.EventType == DeviceTouchEventType.TouchUp)
-                {
-                    lock (this._touchedAt) this._touchedAt[actionParameter] = DateTime.UtcNow;
-                    HaulDeckLink.Up(actionParameter);
-                }
+                return true;
             }
-            return base.ProcessTouchEvent(actionParameter, touchEvent);
+
+            if (!HaulDeckActions.ById.ContainsKey(actionParameter))
+                return base.ProcessTouchEvent(actionParameter, touchEvent);
+
+            switch (touchEvent.EventType)
+            {
+                case DeviceTouchEventType.TouchDown:
+                    HaulDeckActions.TouchDown(actionParameter);
+                    break;
+                case DeviceTouchEventType.TouchUp:
+                case DeviceTouchEventType.LongRelease:
+                    HaulDeckActions.TouchUp(actionParameter);
+                    break;
+            }
+            return true;   // handled here, so Loupedeck's own tap detection can't double-fire or miss
         }
 #endif
 

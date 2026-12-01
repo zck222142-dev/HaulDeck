@@ -35,8 +35,23 @@ namespace Loupedeck.HaulDeckPlugin
         protected override void RunCommand(String actionParameter)
         {
             var preset = Slot(actionParameter);
-            if (preset != null) HaulDeckLink.RunPreset(preset.Id);
+            if (preset != null && !HaulDeckActions.RecentlyTouched("slot:" + actionParameter)) HaulDeckLink.RunPreset(preset.Id);
         }
+
+#if HAULDECK_PRESET_TOUCH
+        // Run the moment the key is touched, instead of waiting for Loupedeck to decide it was a tap.
+        protected override Boolean ProcessTouchEvent(String actionParameter, DeviceTouchEvent touchEvent)
+        {
+            var preset = Slot(actionParameter);
+            if (preset == null) return base.ProcessTouchEvent(actionParameter, touchEvent);
+            if (touchEvent.EventType == DeviceTouchEventType.TouchDown)
+            {
+                HaulDeckActions.MarkTouched("slot:" + actionParameter);
+                HaulDeckLink.RunPreset(preset.Id);
+            }
+            return true;
+        }
+#endif
 
         protected override BitmapImage GetCommandImage(String actionParameter, PluginImageSize imageSize) =>
             HaulDeckActions.DrawPreset(Slot(actionParameter), imageSize);

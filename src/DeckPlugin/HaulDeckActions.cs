@@ -65,6 +65,77 @@ namespace Loupedeck.HaulDeckPlugin
 
         public static readonly Dictionary<String, HaulDeckAction> ById = All.ToDictionary(a => a.Id);
 
+        /// <summary>
+        /// Controls that act while held (starter, horns, suspension…). Everything else is an
+        /// on/off control that should fire the instant a key is touched.
+        /// </summary>
+        public static readonly HashSet<String> HoldActions = new HashSet<String>
+        {
+            "engine", "horn", "air_horn", "light_horn", "trailer_brake", "cruise_up", "cruise_down",
+            "susp_front_up", "susp_front_down", "susp_rear_up", "susp_rear_down",
+            "trailer_susp_up", "trailer_susp_down",
+        };
+
+        // ---- touch handling shared by single keys and the layout page ----
+
+        private static readonly Dictionary<String, DateTime> TouchedAt = new Dictionary<String, DateTime>();
+        private static readonly HashSet<String> HeldByTouch = new HashSet<String>();
+
+        /// <summary>Finger down on a key: fire on/off controls now, start holding hold controls.</summary>
+        public static void TouchDown(String id)
+        {
+            lock (TouchedAt)
+            {
+                TouchedAt[id] = DateTime.UtcNow;
+                if (HoldActions.Contains(id))
+                {
+                    if (HeldByTouch.Contains(id)) HaulDeckLink.Up(id);   // a lift got lost: clean up first
+                    HeldByTouch.Add(id);
+                    HaulDeckLink.Down(id);
+                }
+                else
+                {
+                    HaulDeckLink.Press(id);
+                }
+            }
+        }
+
+        /// <summary>Finger lifted (any kind of lift): release hold controls.</summary>
+        public static void TouchUp(String id)
+        {
+            lock (TouchedAt)
+            {
+                TouchedAt[id] = DateTime.UtcNow;
+                if (HeldByTouch.Remove(id)) HaulDeckLink.Up(id);
+            }
+        }
+
+        /// <summary>Remember that a key was handled by touch (so RunCommand won't repeat it).</summary>
+        public static void MarkTouched(String id)
+        {
+            lock (TouchedAt) TouchedAt[id] = DateTime.UtcNow;
+        }
+
+        public static Boolean RecentlyTouched(String id)
+        {
+            lock (TouchedAt)
+                return TouchedAt.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1200;
+        }
+
+        /// <summary>
+        /// Called from RunCommand (physical buttons, or touches the SDK didn't report).
+        /// Skipped if the touch handler already acted on this key a moment ago.
+        /// </summary>
+        public static void PressFromCommand(String id)
+        {
+            lock (TouchedAt)
+            {
+                if (TouchedAt.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1200)
+                    return;
+            }
+            HaulDeckLink.Press(id);
+        }
+
         private static readonly BitmapColor OnColor = new BitmapColor(30, 140, 60);
         private static readonly BitmapColor OffColor = new BitmapColor(40, 36, 32);
         private static readonly BitmapColor OfflineColor = new BitmapColor(90, 25, 25);

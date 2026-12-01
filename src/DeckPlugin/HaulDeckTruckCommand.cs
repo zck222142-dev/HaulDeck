@@ -11,7 +11,6 @@ namespace Loupedeck.HaulDeckPlugin
     public class HaulDeckTruckCommand : PluginDynamicCommand
     {
         private readonly Dictionary<String, Boolean> _drawn = new Dictionary<String, Boolean>();
-        private readonly Dictionary<String, DateTime> _touchedAt = new Dictionary<String, DateTime>();
         private Boolean _lastOnline;
 
         public HaulDeckTruckCommand() : base()
@@ -26,31 +25,26 @@ namespace Loupedeck.HaulDeckPlugin
         protected override void RunCommand(String actionParameter)
         {
             if (!HaulDeckActions.ById.ContainsKey(actionParameter)) return;
-            lock (this._touchedAt)
-            {
-                if (this._touchedAt.TryGetValue(actionParameter, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1500)
-                    return;   // the touch handler already sent down/up
-            }
-            HaulDeckLink.Press(actionParameter);
+            HaulDeckActions.PressFromCommand(actionParameter);
         }
 
 #if HAULDECK_HOLD
         protected override Boolean ProcessTouchEvent(String actionParameter, DeviceTouchEvent touchEvent)
         {
-            if (HaulDeckActions.ById.ContainsKey(actionParameter))
+            if (!HaulDeckActions.ById.ContainsKey(actionParameter))
+                return base.ProcessTouchEvent(actionParameter, touchEvent);
+
+            switch (touchEvent.EventType)
             {
-                if (touchEvent.EventType == DeviceTouchEventType.TouchDown)
-                {
-                    lock (this._touchedAt) this._touchedAt[actionParameter] = DateTime.UtcNow;
-                    HaulDeckLink.Down(actionParameter);
-                }
-                else if (touchEvent.EventType == DeviceTouchEventType.TouchUp)
-                {
-                    lock (this._touchedAt) this._touchedAt[actionParameter] = DateTime.UtcNow;
-                    HaulDeckLink.Up(actionParameter);
-                }
+                case DeviceTouchEventType.TouchDown:
+                    HaulDeckActions.TouchDown(actionParameter);
+                    break;
+                case DeviceTouchEventType.TouchUp:
+                case DeviceTouchEventType.LongRelease:
+                    HaulDeckActions.TouchUp(actionParameter);
+                    break;
             }
-            return base.ProcessTouchEvent(actionParameter, touchEvent);
+            return true;   // handled here, so Loupedeck's own tap detection can't double-fire or miss
         }
 #endif
 
