@@ -41,7 +41,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing, one-press updates
 - [x] Razer Stream Controller / Loupedeck plugin (built on the deck PC with one button in the app)
 - [x] Three premade layouts + custom (test pad)
-- [ ] Layouts placed on the deck automatically
+- [x] Layouts on the deck: one "HaulDeck Layout" key opens your chosen layout and follows changes made in the app
 - [ ] Extras: deck buttons for apps on the deck PC (for example, the volume of music playing in your browser)
 - [ ] Map on a second monitor
 - [ ] More decks (Elgato Stream Deck, …)

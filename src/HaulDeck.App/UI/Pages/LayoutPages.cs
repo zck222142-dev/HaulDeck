@@ -23,7 +23,7 @@ namespace HaulDeck.UI.Pages
 
             Content = Ui.Stack(
                 Ui.Title("Choose a layout"),
-                Ui.Subtitle("This is what goes on your deck. You can change it any time."),
+                Ui.Subtitle("This is what the \"HaulDeck Layout\" key opens on your deck. Change it any time and the deck updates right away."),
                 presets,
                 Ui.Choice("Custom setup", "Pick exactly which controls you want.", () => Navigate(new CustomLayoutPage(Main)),
                     Settings.Current.Layout == "custom" ? "Current" : null));

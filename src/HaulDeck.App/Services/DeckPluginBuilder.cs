@@ -118,22 +118,34 @@ namespace HaulDeck.Services
                 var ours = Path.Combine(src, "HaulDeck");
                 Directory.CreateDirectory(ours);
 
-                // 8. Build: first with press-and-hold, then without if the SDK doesn't have touch events.
-                CopySource(sourceDir, ours, withHold: true);
-                log("Building the deck plugin (with press-and-hold)…");
-                var build = await RunAsync(Dotnet, "build", project, log);
-                var result = Result.Ok;
-                if (build.ExitCode != 0)
+                // 8. Build. Some SDK features are tried first and dropped if this SDK version
+                //    doesn't have them, so you always end up with a working plugin.
+                string[][] featureSets =
                 {
-                    log("Retrying without press-and-hold…");
-                    CopySource(sourceDir, ours, withHold: false);
-                    build = await RunAsync(Dotnet, "build", project, log);
-                    if (build.ExitCode != 0)
+                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_HOLD", "HAULDECK_FOLDER_REFRESH" },
+                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_HOLD" },
+                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_REFRESH" },
+                    new[] { "HAULDECK_HOLD" },
+                    new string[0],
+                };
+                var result = Result.Failed;
+                for (int i = 0; i < featureSets.Length; i++)
+                {
+                    var features = featureSets[i];
+                    CopySource(sourceDir, ours, features);
+                    log(i == 0 ? "Building the deck plugin…" : "Retrying with fewer features (" + (features.Length == 0 ? "basic" : string.Join(", ", features)) + ")…");
+                    var build = await RunAsync(Dotnet, "build", project, log);
+                    if (build.ExitCode == 0)
                     {
-                        log("The build failed. Copy this log and send it to the HaulDeck developer.");
-                        return Result.Failed;
+                        result = features.Contains("HAULDECK_HOLD") ? Result.Ok : Result.OkWithoutHold;
+                        log("Built with: " + (features.Length == 0 ? "basic features" : string.Join(", ", features)));
+                        break;
                     }
-                    result = Result.OkWithoutHold;
+                }
+                if (result == Result.Failed)
+                {
+                    log("The build failed. Copy this log and send it to the HaulDeck developer.");
+                    return Result.Failed;
                 }
 
                 // 9. Install it as a real plugin package. The build only leaves a developer
@@ -271,15 +283,12 @@ namespace HaulDeck.Services
             return deckDir;
         }
 
-        private static void CopySource(string from, string to, bool withHold)
+        private static void CopySource(string from, string to, string[] features)
         {
             foreach (var f in Directory.GetFiles(to, "*.cs")) File.Delete(f);
+            var header = string.Concat(features.Select(f => "#define " + f + "\r\n"));
             foreach (var file in Directory.GetFiles(from, "*.cs"))
-            {
-                var text = File.ReadAllText(file);
-                if (withHold) text = "#define HAULDECK_HOLD\r\n" + text;
-                File.WriteAllText(Path.Combine(to, Path.GetFileName(file)), text, Encoding.UTF8);
-            }
+                File.WriteAllText(Path.Combine(to, Path.GetFileName(file)), header + File.ReadAllText(file), Encoding.UTF8);
         }
 
         /// <summary>Keeps the newest build (Loupedeck may have it open) and removes older ones.</summary>

@@ -19,6 +19,10 @@ namespace Loupedeck.HaulDeckPlugin
         public const Int32 Port = 47803;
 
         public static event Action StateChanged;
+        public static event Action LayoutChanged;
+
+        /// <summary>Action ids of the layout picked in the HaulDeck app, in order.</summary>
+        public static String[] Layout { get; private set; } = new String[0];
 
         public static Boolean AppConnected { get; private set; }     // HaulDeck app is running
         public static Boolean HostConnected { get; private set; }    // app is linked to the game PC
@@ -103,6 +107,16 @@ namespace Loupedeck.HaulDeckPlugin
                 var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
                 switch (type)
                 {
+                    case "layout":
+                        if (root.TryGetProperty("actions", out var acts) && acts.ValueKind == JsonValueKind.Array)
+                        {
+                            var list = new System.Collections.Generic.List<String>();
+                            foreach (var a in acts.EnumerateArray())
+                                if (a.ValueKind == JsonValueKind.String) list.Add(a.GetString());
+                            Layout = list.ToArray();
+                            try { LayoutChanged?.Invoke(); } catch { }
+                        }
+                        break;
                     case "link":
                         HostConnected = root.TryGetProperty("connected", out var c) && c.GetBoolean();
                         if (!HostConnected) State = new HaulDeckState();
