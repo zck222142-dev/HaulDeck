@@ -193,7 +193,7 @@ namespace HaulDeck.Services
                 string target = null;
                 foreach (var link in Directory.GetFiles(PluginsDir, PluginName + "*.link"))
                 {
-                    var content = File.ReadAllText(link).Trim().Trim('"');
+                    var content = File.ReadAllText(link).Trim().Trim('"').TrimEnd('\\', '/');
                     log($"  build shortcut {Path.GetFileName(link)} -> {content}");
                     if (Directory.Exists(content)) target = content;
                     try { File.Delete(link); } catch { }
@@ -239,6 +239,7 @@ namespace HaulDeck.Services
 
                 // Loupedeck keeps the plugin files open, so close it while swapping.
                 var relaunch = StopLoupedeck(log);
+                CleanStrayCopies(log);
 
                 var swapped = false;
                 for (int attempt = 0; attempt < 20 && !swapped; attempt++)
@@ -309,7 +310,25 @@ namespace HaulDeck.Services
                 p.Dispose();
             }
             System.Threading.Thread.Sleep(500);
+            // If Loupedeck was closed mid-shortcut, Windows may think Ctrl/Alt/Shift/Win are
+            // still held. Send a key-up for each so the keyboard behaves normally.
+            ReleaseModifierKeys();
             return appPath;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        public static void ReleaseModifierKeys()
+        {
+            const uint KEYUP = 0x0002, EXTENDED = 0x0001;
+            // LShift, RShift, LCtrl, RCtrl, LAlt, RAlt, LWin, RWin
+            byte[] keys = { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
+            foreach (var vk in keys)
+            {
+                var ext = vk == 0xA3 || vk == 0xA5 || vk == 0x5B || vk == 0x5C ? EXTENDED : 0;
+                try { keybd_event(vk, 0, KEYUP | ext, UIntPtr.Zero); } catch { }
+            }
         }
 
         private static void StartLoupedeck(string appPath, Action<string> log)
@@ -323,13 +342,36 @@ namespace HaulDeck.Services
             catch (Exception ex) { log("  Please reopen the Loupedeck software (" + ex.Message + ")."); }
         }
 
+        /// <summary>
+        /// Copies a folder tree. Uses relative paths: the old string-replace version turned
+        /// "...\\Debug\\" + "metadata" into "Plugins\\HaulDeckmetadata" when the source path ended in a slash.
+        /// </summary>
         private static void CopyDirectory(string from, string to)
         {
+            from = Path.GetFullPath(from).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            to = Path.GetFullPath(to).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             Directory.CreateDirectory(to);
             foreach (var dir in Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
-                Directory.CreateDirectory(dir.Replace(from, to));
+                Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
             foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
-                File.Copy(file, file.Replace(from, to), overwrite: true);
+                File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)), overwrite: true);
+        }
+
+        /// <summary>
+        /// Clean up anything earlier HaulDeck versions left in Loupedeck's Plugins folder
+        /// (wrongly named copies like "HaulDeckmetadata", stray .link files).
+        /// </summary>
+        private static void CleanStrayCopies(Action<string> log)
+        {
+            try
+            {
+                foreach (var dir in Directory.GetDirectories(PluginsDir, PluginName + "*"))
+                {
+                    if (string.Equals(Path.GetFileName(dir), PluginName, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { Directory.Delete(dir, recursive: true); log("  removed leftover " + Path.GetFileName(dir)); } catch { }
+                }
+            }
+            catch { }
         }
 
         private static async Task<string> DownloadSourceAsync(string work, Action<string> log)

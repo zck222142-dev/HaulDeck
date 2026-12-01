@@ -89,7 +89,9 @@ namespace HaulDeck.UI.Pages
                     status,
                     build,
                     extra,
-                    log)));
+                    log,
+                    Ui.Row(Ui.Secondary("Keyboard acting weird? Release stuck Ctrl/Alt/Shift", () =>
+                        DeckPluginBuilder.ReleaseModifierKeys())))));
         }
 
         private static UIElement CopyButton(TextBox log) =>
