@@ -172,6 +172,7 @@ namespace HaulDeck.UI.Pages
                 Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
                 _pad,
                 Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main)))),
+                DeckPluginCard.Create(main),
                 NetworkParts.ConnectionPicker(main, isHost: false),
                 DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
         }
@@ -231,7 +232,7 @@ namespace HaulDeck.UI.Pages
             _gameText.Text = gameUp ? "Game running" : "Game not running";
 
             _deckDot.Fill = c.DeckPluginConnected ? Ui.Green : Ui.Muted;
-            _deckText.Text = c.DeckPluginConnected ? "Deck plugin connected" : "Deck plugin not connected yet (coming in the next update)";
+            _deckText.Text = c.DeckPluginConnected ? "Deck plugin connected" : "Deck plugin not connected (install it below, then open the Loupedeck app)";
 
             var st = c.LastState;
             _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";

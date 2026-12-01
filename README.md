@@ -24,7 +24,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 * **`src/GamePlugin`**: C++ plugin that ETS2/ATS loads. It reads telemetry, registers a "HaulDeck" input device, and talks to the Host app on `127.0.0.1:47801`.
 * **HaulDeck app**: a single installer. On first run it asks whether this PC is the **Host** (game) or the **Client** (deck), then walks you through setup.
-* **Deck plugins**: one per deck brand. Razer Stream Controller and Loupedeck come first.
+* **`src/DeckPlugin`**: the Loupedeck / Razer Stream Controller plugin. The HaulDeck app builds it on the deck PC (**Build & install deck plugin**), because building needs Loupedeck's own `PluginApi.dll`, which isn't redistributable. Requires the free .NET 8 SDK.
 
 ## Install (once released)
 
@@ -39,7 +39,9 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] Repo, automatic builds
 - [x] Game plugin: telemetry, input device, local bridge
 - [x] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing, one-press updates
-- [ ] Razer Stream Controller / Loupedeck plugin, three premade layouts + custom
+- [x] Razer Stream Controller / Loupedeck plugin (built on the deck PC with one button in the app)
+- [x] Three premade layouts + custom (test pad)
+- [ ] Layouts placed on the deck automatically
 - [ ] Extras: deck buttons for apps on the deck PC (for example, the volume of music playing in your browser)
 - [ ] Map on a second monitor
 - [ ] More decks (Elgato Stream Deck, …)

@@ -29,6 +29,7 @@ namespace HaulDeck
         public string PairToken { get; set; } = "";
         public string Layout { get; set; } = "";             // preset id or "custom"
         public List<string> CustomActions { get; set; } = new List<string>();
+        public string DeckPluginVersion { get; set; } = "";   // HaulDeck version the deck plugin was built from
 
         // General
         public string NetworkAdapterId { get; set; } = "";   // "" = Automatic

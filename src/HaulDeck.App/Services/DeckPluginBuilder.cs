@@ -1,0 +1,225 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace HaulDeck.Services
+{
+    /// <summary>
+    /// Builds the HaulDeck deck plugin on this PC and installs it into the Loupedeck software.
+    ///
+    /// Why on this PC: building a Loupedeck plugin needs Loupedeck's own PluginApi.dll, which
+    /// only exists where the Loupedeck app is installed, so GitHub can't build it for us.
+    ///
+    /// Steps: check .NET SDK → install/update Logitech's plugin tool → download HaulDeck's deck
+    /// plugin source for this version → generate an official plugin project with the tool →
+    /// drop our code in → build (the tool's project registers the plugin with Loupedeck).
+    /// </summary>
+    public static class DeckPluginBuilder
+    {
+        public const string PluginName = "HaulDeck";
+        public const string DotnetDownloadUrl = "https://dotnet.microsoft.com/download/dotnet/8.0";
+
+        public enum Result { Ok, OkWithoutHold, NeedsDotnet, NeedsLoupedeck, Failed }
+
+        private static string WorkRoot => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaulDeck", "deck-plugin");
+
+        private static string ToolPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools", "logiplugintool.exe");
+
+        public static async Task<Result> BuildAndInstallAsync(Action<string> log)
+        {
+            try
+            {
+                // 1. .NET SDK
+                log("Checking for the .NET SDK…");
+                var sdks = await RunAsync("dotnet", "--list-sdks", null, _ => { });
+                var hasSdk = sdks.ExitCode == 0 && Regex.IsMatch(sdks.Output, @"^(8|9|1\d)\.", RegexOptions.Multiline);
+                if (!hasSdk)
+                {
+                    log("The .NET 8 SDK isn't installed. It's free from Microsoft and only needed to build the deck plugin.");
+                    return Result.NeedsDotnet;
+                }
+                log("  found: " + sdks.Output.Split('\n').Last(l => l.Trim().Length > 0).Trim());
+
+                // 2. Loupedeck / Logi software (provides PluginApi.dll and loads the plugin)
+                var deckSoftware = DeckDetector.Detect().Where(d => d.BrandId == "loupedeck" || d.BrandId == "logitech").ToList();
+                if (deckSoftware.Count == 0)
+                {
+                    log("The Loupedeck software isn't installed on this PC. Install it from loupedeck.com, then try again.");
+                    return Result.NeedsLoupedeck;
+                }
+                log("Found " + string.Join(", ", deckSoftware.Select(d => d.Name)) + ".");
+
+                // 3. Logitech's plugin tool
+                log("Installing/updating Logitech's plugin tool (LogiPluginTool)…");
+                var tool = await RunAsync("dotnet", "tool update --global LogiPluginTool", null, log);
+                if (tool.ExitCode != 0 && !File.Exists(ToolPath))
+                {
+                    log("Couldn't install LogiPluginTool.");
+                    return Result.Failed;
+                }
+
+                // 4. Fresh work folder for this build (the old one may still be loaded by Loupedeck)
+                Directory.CreateDirectory(WorkRoot);
+                CleanOldBuilds();
+                var work = Path.Combine(WorkRoot, $"build-{DateTime.Now:yyyyMMdd-HHmmss}");
+                Directory.CreateDirectory(work);
+
+                // 5. Source for this exact HaulDeck version
+                var sourceDir = await DownloadSourceAsync(work, log);
+                if (sourceDir == null) return Result.Failed;
+
+                // 6. Generate the official project
+                log("Generating the Loupedeck plugin project…");
+                var gen = await RunAsync(ToolPath, $"generate {PluginName}", work, log);
+                var project = Path.Combine(work, PluginName + "Plugin");
+                if (gen.ExitCode != 0 || !Directory.Exists(project))
+                {
+                    log("LogiPluginTool couldn't generate the project.");
+                    return Result.Failed;
+                }
+
+                // 7. Our code in, template examples out
+                var src = Path.Combine(project, "src");
+                var examples = Path.Combine(src, "Actions");
+                if (Directory.Exists(examples)) Directory.Delete(examples, recursive: true);
+                var ours = Path.Combine(src, "HaulDeck");
+                Directory.CreateDirectory(ours);
+
+                // 8. Build: first with press-and-hold, then without if the SDK doesn't have touch events.
+                CopySource(sourceDir, ours, withHold: true);
+                log("Building the deck plugin (with press-and-hold)…");
+                var build = await RunAsync("dotnet", "build", project, log);
+                var result = Result.Ok;
+                if (build.ExitCode != 0)
+                {
+                    log("Retrying without press-and-hold…");
+                    CopySource(sourceDir, ours, withHold: false);
+                    build = await RunAsync("dotnet", "build", project, log);
+                    if (build.ExitCode != 0)
+                    {
+                        log("The build failed. Copy this log and send it to the HaulDeck developer.");
+                        return Result.Failed;
+                    }
+                    result = Result.OkWithoutHold;
+                }
+
+                // 9. Ask Loupedeck to (re)load it
+                log("Asking the Loupedeck software to load HaulDeck…");
+                try { Process.Start(new ProcessStartInfo($"loupedeck://plugin/{PluginName}/reload") { UseShellExecute = true }); }
+                catch { /* older versions: restart the app instead */ }
+
+                var s = Settings.Current;
+                s.DeckPluginVersion = AppInfo.Version.ToString(3);
+                s.Save();
+                log("Done! Open the Loupedeck app: the HaulDeck actions are in the action list. If you don't see them, restart the Loupedeck app.");
+                return result;
+            }
+            catch (Exception ex)
+            {
+                log("Error: " + ex.Message);
+                Log.Write("Deck plugin build: " + ex);
+                return Result.Failed;
+            }
+        }
+
+        private static async Task<string> DownloadSourceAsync(string work, Action<string> log)
+        {
+            var v = AppInfo.Version;
+            var gitRef = v.Major == 0 && v.Minor == 0 && v.Build == 0 ? "heads/main" : $"tags/v{v.ToString(3)}";
+            var url = $"https://github.com/{AppInfo.RepoOwner}/{AppInfo.RepoName}/archive/refs/{gitRef}.zip";
+            log($"Downloading the deck plugin source ({gitRef.Replace("tags/", "").Replace("heads/", "")})…");
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("HaulDeck/" + v.ToString(3));
+            var zipPath = Path.Combine(work, "source.zip");
+            using (var resp = await http.GetAsync(url))
+            {
+                if (!resp.IsSuccessStatusCode)
+                {
+                    log($"Couldn't download the source ({(int)resp.StatusCode}).");
+                    return null;
+                }
+                await File.WriteAllBytesAsync(zipPath, await resp.Content.ReadAsByteArrayAsync());
+            }
+
+            var extract = Path.Combine(work, "source");
+            ZipFile.ExtractToDirectory(zipPath, extract);
+            var deckDir = Directory.GetDirectories(extract, "DeckPlugin", SearchOption.AllDirectories)
+                .FirstOrDefault(d => Directory.GetFiles(d, "*.cs").Length > 0);
+            if (deckDir == null) log("The downloaded source has no deck plugin in it.");
+            return deckDir;
+        }
+
+        private static void CopySource(string from, string to, bool withHold)
+        {
+            foreach (var f in Directory.GetFiles(to, "*.cs")) File.Delete(f);
+            foreach (var file in Directory.GetFiles(from, "*.cs"))
+            {
+                var text = File.ReadAllText(file);
+                if (withHold) text = "#define HAULDECK_HOLD\r\n" + text;
+                File.WriteAllText(Path.Combine(to, Path.GetFileName(file)), text, Encoding.UTF8);
+            }
+        }
+
+        /// <summary>Keeps the newest build (Loupedeck may have it open) and removes older ones.</summary>
+        private static void CleanOldBuilds()
+        {
+            try
+            {
+                var old = Directory.GetDirectories(WorkRoot, "build-*").OrderByDescending(d => d).Skip(1);
+                foreach (var d in old)
+                {
+                    try { Directory.Delete(d, recursive: true); } catch { /* in use: leave it */ }
+                }
+            }
+            catch { }
+        }
+
+        private sealed class RunResult
+        {
+            public int ExitCode { get; set; }
+            public string Output { get; set; } = "";
+        }
+
+        private static async Task<RunResult> RunAsync(string file, string args, string cwd, Action<string> log)
+        {
+            var psi = new ProcessStartInfo(file, args)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = cwd ?? Environment.CurrentDirectory,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            psi.Environment["DOTNET_NOLOGO"] = "1";
+
+            var output = new StringBuilder();
+            try
+            {
+                using var p = new Process { StartInfo = psi };
+                p.OutputDataReceived += (_, e) => { if (e.Data != null) { lock (output) output.AppendLine(e.Data); log("  " + e.Data); } };
+                p.ErrorDataReceived += (_, e) => { if (e.Data != null) { lock (output) output.AppendLine(e.Data); log("  " + e.Data); } };
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                await p.WaitForExitAsync();
+                return new RunResult { ExitCode = p.ExitCode, Output = output.ToString() };
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return new RunResult { ExitCode = -1, Output = "" };   // program not found
+            }
+        }
+    }
+}
