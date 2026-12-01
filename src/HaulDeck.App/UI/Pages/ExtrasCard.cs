@@ -49,6 +49,9 @@ namespace HaulDeck.UI.Pages
                     Ui.Row(combo, Ui.Secondary("Refresh", Fill)),
                     status,
                     dials,
+                    Ui.Body(s.DeckBrand == "elgato"
+                        ? "Want it on its own dial? On a Stream Deck +, drag HaulDeck → \"Dial\" onto a dial and pick \"App volume\". Turn for volume, press to mute."
+                        : "Want it on its own dial? In the Loupedeck app, drag HaulDeck - Music & PC → \"Music volume\" onto any dial. Turn for volume, press to mute. (Reinstall the deck plugin first if you don't see it.)"),
                     Ui.Row(Ui.Secondary("Add music keys to my deck", () =>
                     {
                         // Switch to a custom layout that keeps the current keys and adds the music keys.

@@ -194,6 +194,7 @@ namespace HaulDeck.Services
                     ["HaulDeckLayoutFolder.cs"] = new List<string> { "HAULDECK_FOLDER_REFRESH", "HAULDECK_FOLDER_HOLD", "HAULDECK_FOLDER_DIALS" },
                     ["HaulDeckPresetDial.cs"] = new List<string> { "HAULDECK_DIAL_SLOTS" },
                     ["HaulDeckPresetCommand.cs"] = new List<string> { "HAULDECK_PRESET_TOUCH" },
+                    ["HaulDeckVolumeDial.cs"] = new List<string> { "HAULDECK_VOLUME_DIAL" },
                 };
                 var result = Result.Failed;
                 for (int attempt = 0; attempt < 10; attempt++)

@@ -113,6 +113,7 @@ namespace HaulDeck.Net
 
                 _host?.Dispose();
                 Presets.StopAll();
+                Services.KeepAwake.Driving = false;
                 GameConnected = false;
                 LastState = null;
                 _lastStateLine = null;
@@ -124,7 +125,11 @@ namespace HaulDeck.Net
                     return;   // wait for the user to try again
                 }
                 Set(LinkState.Connecting, $"Can't reach {HostName}. Retrying…");
-                try { await Task.Delay(3000, ct).ConfigureAwait(false); } catch { return; }
+                var wait = _quickRetry ? 300 : 3000;
+                _quickRetry = false;
+                using (var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _retryNow.Token))
+                    try { await Task.Delay(wait, waitCts.Token).ConfigureAwait(false); } catch { if (ct.IsCancellationRequested) return; }
+                if (_retryNow.IsCancellationRequested) _retryNow = new CancellationTokenSource();
             }
         }
 
@@ -132,6 +137,7 @@ namespace HaulDeck.Net
         private async Task<bool> RunSessionAsync(LineConnection conn, string address, CancellationToken ct)
         {
             var s = Settings.Current;
+            _lastHeard = DateTime.UtcNow;
             conn.Send(new { type = "hello", clientId = s.ClientId, clientName = Environment.MachineName, token = s.PairToken, version = AppInfo.Version.ToString(3) });
 
             using var pingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -139,7 +145,7 @@ namespace HaulDeck.Net
             {
                 while (!pingCts.IsCancellationRequested && !conn.IsClosed)
                 {
-                    try { await Task.Delay(3000, pingCts.Token).ConfigureAwait(false); } catch { return; }
+                    try { await Task.Delay(2000, pingCts.Token).ConfigureAwait(false); } catch { return; }
                     conn.Send("{\"type\":\"ping\"}");
                 }
             });
@@ -149,9 +155,10 @@ namespace HaulDeck.Net
                 while (!ct.IsCancellationRequested)
                 {
                     // While waiting for the user to type a code there is no traffic, so allow a long wait.
-                    var timeout = State == LinkState.NeedsPairingCode ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(12);
+                    var timeout = State == LinkState.NeedsPairingCode ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(7);
                     var line = await conn.ReadLineAsync(timeout, ct).ConfigureAwait(false);
                     if (line == null) return true;
+                    _lastHeard = DateTime.UtcNow;
 
                     var type = LineConnection.TypeOf(line, out var doc);
                     using (doc)
@@ -190,6 +197,7 @@ namespace HaulDeck.Net
                                 GameConnected = doc.RootElement.TryGetProperty("gameConnected", out var gc) && gc.GetBoolean();
                                 if (s.PairedHostAddress != address) { s.PairedHostAddress = address; s.Save(); }
                                 Set(LinkState.Connected, $"Connected to {HostName}");
+                                FlushQueuedInputs();
                                 BroadcastToDecks(JsonSerializer.Serialize(new { type = "link", connected = true, hostName = HostName }));
                                 break;
 
@@ -209,6 +217,7 @@ namespace HaulDeck.Net
                                 GameConnected = true;
                                 _lastStateLine = line;
                                 LastState = TruckState.Parse(line) ?? LastState;
+                                Services.KeepAwake.Driving = LastState?.SdkActive == true;
                                 Raise();
                                 BroadcastToDecks(line);
                                 break;
@@ -262,9 +271,34 @@ namespace HaulDeck.Net
             get { lock (_recent) return _recent.ToArray(); }
         }
 
+        // Presses made while the link was briefly down, sent when it comes back (if still fresh).
+        private readonly List<(DateTime At, string Type, string Action)> _queue = new List<(DateTime, string, string)>();
+        private volatile bool _quickRetry;
+        private DateTime _lastHeard = DateTime.UtcNow;
+        private CancellationTokenSource _retryNow = new CancellationTokenSource();
+        private static readonly TimeSpan QueueMaxAge = TimeSpan.FromSeconds(4);
+
+        private void FlushQueuedInputs()
+        {
+            List<(DateTime At, string Type, string Action)> items;
+            lock (_queue) { items = _queue.ToList(); _queue.Clear(); }
+            var now = DateTime.UtcNow;
+            var host = _host;
+            foreach (var (at, type, action) in items)
+            {
+                // Old taps are dropped (a light toggling 10 s late would be confusing),
+                // but a release is always sent so nothing stays held.
+                if (type != "up" && now - at > QueueMaxAge) continue;
+                host?.Send(new { type, action });
+                lock (_recent) _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {"resend",-6}  {(type == "press" ? "tap" : type == "down" ? "hold" : "release"),-7}  {Catalog.Find(action)?.Label ?? action}");
+            }
+            if (items.Count > 0) Raise();
+        }
+
         private bool SendInput(string type, string action, string source)
         {
             bool ok;
+            var queued = false;
             if (action != null && action.StartsWith("pc_"))
             {
                 // Deck PC controls (music, volume): handled right here, never sent to the truck.
@@ -275,14 +309,35 @@ namespace HaulDeck.Net
             else
             {
                 var host = _host;
+                // The game PC normally talks every second or two. If it's been quiet for a while the
+                // link is probably dead (e.g. a PC woke from sleep), so reconnect instead of sending
+                // into nowhere.
+                if (host != null && !host.IsClosed && State == LinkState.Connected && DateTime.UtcNow - _lastHeard > TimeSpan.FromSeconds(4.5))
+                {
+                    Log.Write("Link silent for " + (DateTime.UtcNow - _lastHeard).TotalSeconds.ToString("0.0") + " s on input; reconnecting");
+                    host.Dispose();
+                }
                 ok = host != null && !host.IsClosed && State == LinkState.Connected && host.Send(new { type, action });
+                if (!ok && State != LinkState.Idle && State != LinkState.Failed)
+                {
+                    // The link dropped for a moment (Wi-Fi power saving, a PC waking up…).
+                    // Keep the press for a few seconds and send it as soon as the link is back.
+                    lock (_queue)
+                    {
+                        _queue.Add((DateTime.UtcNow, type, action));
+                        while (_queue.Count > 20) _queue.RemoveAt(0);
+                    }
+                    queued = true;
+                    _quickRetry = true;
+                    try { _retryNow.Cancel(); } catch { }   // don't wait for the normal retry delay
+                }
             }
 
             var label = Catalog.Find(action)?.Label ?? action;
             var verb = type == "press" ? "tap" : type == "down" ? "hold" : "release";
             lock (_recent)
             {
-                _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {source,-6}  {verb,-7}  {label}{(ok ? "" : "   (not sent: no link)")}");
+                _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {source,-6}  {verb,-7}  {label}{(ok ? "" : queued ? "   (link waking up: will send)" : "   (not sent: no link)")}");
                 while (_recent.Count > 14) _recent.RemoveLast();
             }
             Raise();

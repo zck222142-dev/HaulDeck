@@ -27,6 +27,8 @@ namespace HaulDeck
                 return 0;
             }
 
+            Services.KeepAwake.Start();
+
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (_, e) =>
             {

@@ -68,7 +68,7 @@ $src = Join-Path $project "src"
 if (Test-Path "$src\Actions") { Remove-Item "$src\Actions" -Recurse -Force }
 $ours = Join-Path $src "HaulDeck"
 New-Item -ItemType Directory -Force -Path $ours | Out-Null
-$features = [System.Collections.Generic.List[string]]@("HAULDECK_HOLD","HAULDECK_FOLDER_REFRESH","HAULDECK_FOLDER_HOLD","HAULDECK_FOLDER_DIALS","HAULDECK_DIAL_SLOTS","HAULDECK_PRESET_TOUCH")
+$features = [System.Collections.Generic.List[string]]@("HAULDECK_HOLD","HAULDECK_FOLDER_REFRESH","HAULDECK_FOLDER_HOLD","HAULDECK_FOLDER_DIALS","HAULDECK_DIAL_SLOTS","HAULDECK_PRESET_TOUCH","HAULDECK_VOLUME_DIAL")
 
 function Copy-Sources {
     Get-ChildItem $ours -Filter *.cs | Remove-Item -Force

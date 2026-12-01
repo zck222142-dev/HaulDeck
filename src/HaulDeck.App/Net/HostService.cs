@@ -92,6 +92,7 @@ namespace HaulDeck.Net
                     GameConnected = false;
                     LastState = null;
                     _lastStateLine = null;
+                    Services.KeepAwake.Driving = false;
                     _client?.Send(new { type = "game", connected = false });
                     Raise();
                     Log.Write("Game plugin disconnected");
@@ -117,6 +118,7 @@ namespace HaulDeck.Net
                     _lastStateLine = line;
                     var s = TruckState.Parse(line);
                     if (s != null) LastState = s;
+                    Services.KeepAwake.Driving = LastState?.SdkActive == true;
                     Raise();
                 }
             }
@@ -208,7 +210,7 @@ namespace HaulDeck.Net
 
             while (!_cts.IsCancellationRequested && !conn.IsClosed)
             {
-                var line = await conn.ReadLineAsync(TimeSpan.FromSeconds(15), _cts.Token).ConfigureAwait(false);
+                var line = await conn.ReadLineAsync(TimeSpan.FromSeconds(9), _cts.Token).ConfigureAwait(false);
                 if (line == null) break;
                 var type = LineConnection.TypeOf(line, out var doc);
                 using (doc)
