@@ -171,7 +171,8 @@ namespace HaulDeck.UI.Pages
                 Ui.Heading("Test pad"),
                 Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
                 _pad,
-                Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main)))),
+                Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
+                       Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))),
                 DeckPluginCard.Create(main),
                 NetworkParts.ConnectionPicker(main, isHost: false),
                 DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
@@ -214,6 +215,34 @@ namespace HaulDeck.UI.Pages
                 };
                 _pad.Children.Add(b);
             }
+
+            // Presets: keys toggle/run, dials get ◀ press ▶ buttons.
+            foreach (var preset in Settings.Current.Presets)
+            {
+                var p = preset;
+                if (!p.IsDial)
+                {
+                    var b = Ui.Secondary("★ " + p.Name, () => Main.Client?.Presets.Trigger(p.Id));
+                    b.Tag = "preset:" + p.Id;
+                    b.Width = 140; b.Height = 64; b.FontSize = 13;
+                    b.Margin = new Thickness(0, 0, 10, 10);
+                    _pad.Children.Add(b);
+                }
+                else
+                {
+                    var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 10) };
+                    Button Mini(string text, Action a)
+                    {
+                        var m = Ui.Secondary(text, a);
+                        m.Height = 64; m.Padding = new Thickness(10, 4, 10, 4); m.FontSize = 13;
+                        return m;
+                    }
+                    group.Children.Add(Mini("◀", () => Main.Client?.Presets.Turn(p.Id, -1)));
+                    group.Children.Add(Mini("◎ " + p.Name, () => Main.Client?.Presets.DialPress(p.Id)));
+                    group.Children.Add(Mini("▶", () => Main.Client?.Presets.Turn(p.Id, 1)));
+                    _pad.Children.Add(group);
+                }
+            }
         }
 
         protected override void OnShown() => Main.Client.StatusChanged += RefreshSoon;
@@ -240,7 +269,10 @@ namespace HaulDeck.UI.Pages
             foreach (var child in _pad.Children.OfType<Button>())
             {
                 if (child.BorderThickness.Left > 1) continue;   // mid-flash, leave it
-                var on = st != null && IsOn(child.Tag as string, st);
+                var tag = child.Tag as string ?? "";
+                var on = tag.StartsWith("preset:")
+                    ? c.Presets.IsRunning(tag.Substring(7))
+                    : st != null && IsOn(tag, st);
                 var border = on ? Ui.Green : Ui.Line;
                 var bg = on ? OnBackground : System.Windows.Media.Brushes.Transparent;
                 if (!ReferenceEquals(child.BorderBrush, border)) child.BorderBrush = border;

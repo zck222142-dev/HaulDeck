@@ -26,7 +26,17 @@ namespace Loupedeck.HaulDeckPlugin
 
             HaulDeckLink.StateChanged += this.OnStateChanged;
             HaulDeckLink.LayoutChanged += this.OnLayoutChanged;
+            HaulDeckLink.PresetsChanged += this.OnPresetsChanged;
             HaulDeckLink.EnsureStarted();
+        }
+
+        private const String PresetPrefix = "preset:";
+        private const String DialPressPrefix = "dialpress:";
+
+        private static Boolean IsPresetKey(String id, out HaulDeckPreset preset)
+        {
+            preset = id != null && id.StartsWith(PresetPrefix) ? HaulDeckLink.FindPreset(id.Substring(PresetPrefix.Length)) : null;
+            return preset != null;
         }
 
         public override PluginDynamicFolderNavigation GetNavigationArea(DeviceType _) => PluginDynamicFolderNavigation.ButtonArea;
@@ -39,27 +49,46 @@ namespace Loupedeck.HaulDeckPlugin
                 layout = new[] { HaulDeckActions.SpeedGauge, "lights", "high_beam", "hazards", "engine", "parking_brake", "cruise", "horn" };
 
             return layout
-                .Where(id => id == HaulDeckActions.SpeedGauge || HaulDeckActions.ById.ContainsKey(id))
+                .Where(id => id == HaulDeckActions.SpeedGauge || HaulDeckActions.ById.ContainsKey(id) || IsPresetKey(id, out _))
                 .Select(id => this.CreateCommandName(id))
                 .ToArray();
         }
+
+#if HAULDECK_FOLDER_DIALS
+        /// <summary>Dial presets go on the deck's dials.</summary>
+        public override IEnumerable<String> GetEncoderRotateActionNames(DeviceType _) =>
+            HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateAdjustmentName(id)).ToArray();
+
+        public override IEnumerable<String> GetEncoderPressActionNames(DeviceType _) =>
+            HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateCommandName(DialPressPrefix + id)).ToArray();
+
+        public override void ApplyAdjustment(String actionParameter, Int32 diff) => HaulDeckLink.TurnDial(actionParameter, diff);
+
+        public override String GetAdjustmentValue(String actionParameter) => HaulDeckLink.FindPreset(actionParameter)?.Name;
+#endif
 
         public override String GetButtonDisplayName(PluginImageSize imageSize) => "HaulDeck";
 
         public override String GetCommandDisplayName(String actionParameter, PluginImageSize imageSize)
         {
             if (actionParameter == HaulDeckActions.SpeedGauge) return HaulDeckActions.SpeedText();
+            if (IsPresetKey(actionParameter, out var preset)) return preset.Name;
+            if (actionParameter.StartsWith(DialPressPrefix)) return HaulDeckLink.FindPreset(actionParameter.Substring(DialPressPrefix.Length))?.Name;
             return HaulDeckActions.ById.TryGetValue(actionParameter, out var a) ? a.Label : null;
         }
 
         public override BitmapImage GetCommandImage(String actionParameter, PluginImageSize imageSize)
         {
             if (actionParameter == HaulDeckActions.SpeedGauge) return HaulDeckActions.DrawSpeed(imageSize);
+            if (IsPresetKey(actionParameter, out var preset)) return HaulDeckActions.DrawPreset(preset, imageSize);
+            if (actionParameter.StartsWith(DialPressPrefix)) return null;   // name is enough
             return HaulDeckActions.DrawAction(actionParameter, imageSize);
         }
 
         public override void RunCommand(String actionParameter)
         {
+            if (IsPresetKey(actionParameter, out var preset)) { HaulDeckLink.RunPreset(preset.Id); return; }
+            if (actionParameter.StartsWith(DialPressPrefix)) { HaulDeckLink.PressDial(actionParameter.Substring(DialPressPrefix.Length)); return; }
             if (actionParameter == HaulDeckActions.SpeedGauge)
             {
                 HaulDeckActions.Metric = !HaulDeckActions.Metric;
@@ -101,6 +130,16 @@ namespace Loupedeck.HaulDeckPlugin
         {
             this._drawn.Clear();
             this.ButtonActionNamesChanged();
+#if HAULDECK_FOLDER_DIALS
+            this.EncoderActionNamesChanged();
+#endif
+        }
+
+        // Preset names / running state changed: redraw preset keys.
+        private void OnPresetsChanged()
+        {
+            foreach (var id in HaulDeckLink.Layout)
+                if (id.StartsWith(PresetPrefix)) this.Refresh(id);
         }
 
         private void OnStateChanged()

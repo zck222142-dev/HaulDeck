@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -118,22 +119,21 @@ namespace HaulDeck.Services
                 var ours = Path.Combine(src, "HaulDeck");
                 Directory.CreateDirectory(ours);
 
-                // 8. Build. Some SDK features are tried first and dropped if this SDK version
-                //    doesn't have them, so you always end up with a working plugin.
-                string[][] featureSets =
+                // 8. Build. Optional SDK features are tried first; if one doesn't compile on this
+                //    Loupedeck version, only the features of the file that failed are dropped
+                //    (least important first), so you always get the most capable working plugin.
+                var featuresByFile = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
                 {
-                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_HOLD", "HAULDECK_FOLDER_REFRESH" },
-                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_HOLD" },
-                    new[] { "HAULDECK_HOLD", "HAULDECK_FOLDER_REFRESH" },
-                    new[] { "HAULDECK_HOLD" },
-                    new string[0],
+                    ["HaulDeckTruckCommand.cs"] = new List<string> { "HAULDECK_HOLD" },
+                    ["HaulDeckLayoutFolder.cs"] = new List<string> { "HAULDECK_FOLDER_REFRESH", "HAULDECK_FOLDER_HOLD", "HAULDECK_FOLDER_DIALS" },
+                    ["HaulDeckPresetDial.cs"] = new List<string> { "HAULDECK_DIAL_SLOTS" },
                 };
                 var result = Result.Failed;
-                for (int i = 0; i < featureSets.Length; i++)
+                for (int attempt = 0; attempt < 10; attempt++)
                 {
-                    var features = featureSets[i];
+                    var features = featuresByFile.Values.SelectMany(f => f).ToArray();
                     CopySource(sourceDir, ours, features);
-                    log(i == 0 ? "Building the deck plugin…" : "Retrying with fewer features (" + (features.Length == 0 ? "basic" : string.Join(", ", features)) + ")…");
+                    log(attempt == 0 ? "Building the deck plugin…" : "Retrying with: " + (features.Length == 0 ? "basic features" : string.Join(", ", features)) + "…");
                     var build = await RunAsync(Dotnet, "build", project, log);
                     if (build.ExitCode == 0)
                     {
@@ -141,6 +141,21 @@ namespace HaulDeck.Services
                         log("Built with: " + (features.Length == 0 ? "basic features" : string.Join(", ", features)));
                         break;
                     }
+
+                    // Which of our files had errors? e.g. "...\HaulDeckLayoutFolder.cs(57,9): error CS0115: ..."
+                    var failing = Regex.Matches(build.Output, @"(HaulDeck\w+\.cs)\(\d+,\d+\): error")
+                        .Select(m => m.Groups[1].Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var dropped = false;
+                    foreach (var file in failing)
+                    {
+                        if (featuresByFile.TryGetValue(file, out var list) && list.Count > 0)
+                        {
+                            log($"  {file} needs a feature this Loupedeck version doesn't have: turning off {list[0]}");
+                            list.RemoveAt(0);
+                            dropped = true;
+                        }
+                    }
+                    if (!dropped) break;   // error in code that has no optional parts: give up
                 }
                 if (result == Result.Failed)
                 {

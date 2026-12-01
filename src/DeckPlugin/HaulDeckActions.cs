@@ -90,6 +90,26 @@ namespace Loupedeck.HaulDeckPlugin
             }
         }
 
+        private static readonly BitmapColor PresetColor = new BitmapColor(70, 50, 15);
+        private static readonly BitmapColor PresetRunningColor = new BitmapColor(30, 140, 60);
+
+        /// <summary>Preset key: amber-brown when idle, green while running (repeating presets).</summary>
+        public static BitmapImage DrawPreset(HaulDeckPreset preset, PluginImageSize size)
+        {
+            using (var b = new BitmapBuilder(size))
+            {
+                if (preset == null)
+                {
+                    b.Clear(new BitmapColor(25, 25, 25));
+                    b.DrawText("empty");
+                    return b.ToImage();
+                }
+                b.Clear(preset.Running ? PresetRunningColor : HaulDeckLink.HostConnected ? PresetColor : OfflineColor);
+                b.DrawText((preset.Repeat ? (preset.Running ? "■ " : "▶ ") : "★ ") + preset.Name);
+                return b.ToImage();
+            }
+        }
+
         public static String SpeedText()
         {
             if (!HaulDeckLink.AppConnected) return "HaulDeck\napp?";

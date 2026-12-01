@@ -21,8 +21,24 @@ namespace Loupedeck.HaulDeckPlugin
         public static event Action StateChanged;
         public static event Action LayoutChanged;
 
-        /// <summary>Action ids of the layout picked in the HaulDeck app, in order.</summary>
+        /// <summary>Action ids of the layout picked in the HaulDeck app, in order ("preset:&lt;id&gt;" for preset keys).</summary>
         public static String[] Layout { get; private set; } = new String[0];
+
+        /// <summary>Dial presets to show on the layout page's dials.</summary>
+        public static String[] LayoutDials { get; private set; } = new String[0];
+
+        /// <summary>User presets made in the HaulDeck app.</summary>
+        public static HaulDeckPreset[] Presets { get; private set; } = new HaulDeckPreset[0];
+
+        public static event Action PresetsChanged;
+
+        public static HaulDeckPreset FindPreset(String id) => Array.Find(Presets, p => p.Id == id);
+
+        public static HaulDeckPreset PresetInSlot(String kind, Int32 slot) => Array.Find(Presets, p => p.Kind == kind && p.Slot == slot);
+
+        public static void RunPreset(String id) => SendRaw("{\"type\":\"preset\",\"id\":" + JsonSerializer.Serialize(id) + "}");
+        public static void TurnDial(String id, Int32 diff) => SendRaw("{\"type\":\"dial\",\"id\":" + JsonSerializer.Serialize(id) + ",\"diff\":" + diff + "}");
+        public static void PressDial(String id) => SendRaw("{\"type\":\"dial_press\",\"id\":" + JsonSerializer.Serialize(id) + "}");
 
         public static Boolean AppConnected { get; private set; }     // HaulDeck app is running
         public static Boolean HostConnected { get; private set; }    // app is linked to the game PC
@@ -47,9 +63,11 @@ namespace Loupedeck.HaulDeckPlugin
         public static void Down(String action) => Send("down", action);
         public static void Up(String action) => Send("up", action);
 
-        private static void Send(String type, String action)
+        private static void Send(String type, String action) =>
+            SendRaw("{\"type\":\"" + type + "\",\"action\":" + JsonSerializer.Serialize(action) + "}");
+
+        private static void SendRaw(String line)
         {
-            var line = "{\"type\":\"" + type + "\",\"action\":" + JsonSerializer.Serialize(action) + "}";
             lock (WriteLock)
             {
                 try { _writer?.WriteLine(line); }
@@ -114,7 +132,25 @@ namespace Loupedeck.HaulDeckPlugin
                             foreach (var a in acts.EnumerateArray())
                                 if (a.ValueKind == JsonValueKind.String) list.Add(a.GetString());
                             Layout = list.ToArray();
+                            var dials = new System.Collections.Generic.List<String>();
+                            if (root.TryGetProperty("dials", out var ds) && ds.ValueKind == JsonValueKind.Array)
+                                foreach (var d in ds.EnumerateArray())
+                                    if (d.ValueKind == JsonValueKind.String) dials.Add(d.GetString());
+                            LayoutDials = dials.ToArray();
                             try { LayoutChanged?.Invoke(); } catch { }
+                        }
+                        break;
+                    case "presets":
+                        if (root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                        {
+                            var list = new System.Collections.Generic.List<HaulDeckPreset>();
+                            foreach (var it in items.EnumerateArray())
+                            {
+                                var p = it.Deserialize<HaulDeckPreset>(Json);
+                                if (p != null && !String.IsNullOrEmpty(p.Id)) list.Add(p);
+                            }
+                            Presets = list.ToArray();
+                            try { PresetsChanged?.Invoke(); } catch { }
                         }
                         break;
                     case "link":
@@ -142,6 +178,17 @@ namespace Loupedeck.HaulDeckPlugin
         {
             try { StateChanged?.Invoke(); } catch { }
         }
+    }
+
+    /// <summary>A preset as described by the HaulDeck app.</summary>
+    public sealed class HaulDeckPreset
+    {
+        public String Id { get; set; } = "";
+        public String Name { get; set; } = "";
+        public String Kind { get; set; } = "button";   // "button" or "dial"
+        public Int32 Slot { get; set; }
+        public Boolean Repeat { get; set; }
+        public Boolean Running { get; set; }
     }
 
     /// <summary>Truck state as sent by the HaulDeck game plugin.</summary>

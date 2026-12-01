@@ -4,6 +4,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 * Deck buttons light up to show what the truck is actually doing: lights, parking brake, trailer attached, and so on.
 * Presses go straight into the game through SCS's official input SDK. No faked key presses, and the game doesn't need to be the focused window.
+* **Presets:** build your own routines in the app from taps, holds, waits and "only if" conditions. A preset can repeat until pressed again (like a siren made from both horns) or run on a dial (a cruise speed dial, for example). **Create** puts it on your deck.
 * The two PCs connect over your home network, Wi-Fi or wired. You choose which connection to use, or leave it on Automatic.
 * It's built only on official SDKs: the SCS Telemetry/Input SDK and the deck makers' plugin SDKs.
 
@@ -42,6 +43,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] Razer Stream Controller / Loupedeck plugin (built on the deck PC with one button in the app)
 - [x] Three premade layouts + custom (test pad)
 - [x] Layouts on the deck: one "HaulDeck Layout" key opens your chosen layout and follows changes made in the app
+- [x] Preset editor: keys and dials, repeat on/off, conditions, starter templates
 - [ ] Extras: deck buttons for apps on the deck PC (for example, the volume of music playing in your browser)
 - [ ] Map on a second monitor
 - [ ] More decks (Elgato Stream Deck, …)

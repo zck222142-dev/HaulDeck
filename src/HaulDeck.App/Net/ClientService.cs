@@ -21,6 +21,15 @@ namespace HaulDeck.Net
     {
         public event Action StatusChanged;
 
+        /// <summary>Runs user presets (keys and dials).</summary>
+        public PresetRunner Presets { get; }
+
+        public ClientService()
+        {
+            Presets = new PresetRunner(this);
+            Presets.Changed += () => { BroadcastPresets(); Raise(); };
+        }
+
         public LinkState State { get; private set; } = LinkState.Idle;
         public string StatusText { get; private set; } = "";
         public string HostName { get; private set; } = "";
@@ -103,6 +112,7 @@ namespace HaulDeck.Net
                 }
 
                 _host?.Dispose();
+                Presets.StopAll();
                 GameConnected = false;
                 LastState = null;
                 _lastStateLine = null;
@@ -283,6 +293,7 @@ namespace HaulDeck.Net
         {
             lock (_decksLock) _decks.Add(deck);
             Raise();
+            SendPresets(deck);
             SendLayout(deck);
             deck.Send(JsonSerializer.Serialize(new { type = "link", connected = State == LinkState.Connected, hostName = HostName }));
             if (_lastStateLine != null) deck.Send(_lastStateLine);
@@ -299,6 +310,19 @@ namespace HaulDeck.Net
                         var action = LineConnection.Str(doc, "action");
                         if (!string.IsNullOrEmpty(action)) SendInput(type, action);
                     }
+                    else if (type == "preset")
+                    {
+                        Presets.Trigger(LineConnection.Str(doc, "id"));
+                    }
+                    else if (type == "dial")
+                    {
+                        var diff = doc.RootElement.TryGetProperty("diff", out var d) && d.TryGetInt32(out var di) ? di : 0;
+                        Presets.Turn(LineConnection.Str(doc, "id"), diff);
+                    }
+                    else if (type == "dial_press")
+                    {
+                        Presets.DialPress(LineConnection.Str(doc, "id"));
+                    }
                 }
             }
 
@@ -309,7 +333,10 @@ namespace HaulDeck.Net
         private void SendLayout(LineConnection deck)
         {
             var s = Settings.Current;
-            var actions = Catalog.ActionsForCurrentLayout();
+            // The chosen layout, then every preset marked "show on deck" (keys as "preset:<id>").
+            var actions = Catalog.ActionsForCurrentLayout().ToList();
+            actions.AddRange(s.Presets.Where(p => !p.IsDial && p.ShowOnDeck).Select(p => "preset:" + p.Id));
+            var dials = s.Presets.Where(p => p.IsDial && p.ShowOnDeck).Select(p => p.Id).ToArray();
             deck.Send(JsonSerializer.Serialize(new
             {
                 type = "layout",
@@ -317,15 +344,34 @@ namespace HaulDeck.Net
                 deck = s.DeckBrand,
                 model = s.DeckModel,
                 actions = actions.ToArray(),
+                dials,
             }));
         }
 
-        /// <summary>Call after the user changes layout so the deck plugin rebuilds its buttons.</summary>
+        private string PresetsJson()
+        {
+            var items = Settings.Current.Presets.Select(p => new
+            {
+                id = p.Id,
+                name = p.Name,
+                kind = p.Kind,
+                slot = p.Slot,
+                repeat = p.Repeat,
+                running = Presets.IsRunning(p.Id),
+            }).ToArray();
+            return JsonSerializer.Serialize(new { type = "presets", items });
+        }
+
+        private void SendPresets(LineConnection deck) => deck.Send(PresetsJson());
+
+        private void BroadcastPresets() => BroadcastToDecks(PresetsJson());
+
+        /// <summary>Call after the user changes layout or presets so the deck plugin rebuilds its keys.</summary>
         public void PushLayout()
         {
             LineConnection[] decks;
             lock (_decksLock) decks = _decks.ToArray();
-            foreach (var d in decks) SendLayout(d);
+            foreach (var d in decks) { SendPresets(d); SendLayout(d); }
         }
 
         private void BroadcastToDecks(string line)
