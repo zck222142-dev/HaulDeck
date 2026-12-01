@@ -90,6 +90,8 @@ namespace HaulDeck.UI.Pages
         protected override void OnHidden() { if (Main.Host != null) Main.Host.StatusChanged -= RefreshSoon; }
 
         private string _pluginNote = "";
+        private bool _pluginPending;
+        private const string NeededGamePlugin = "0.4.0";   // first game plugin that sends map data
 
         /// <summary>Keeps the game plugin in step with this version of HaulDeck.</summary>
         private void CheckPlugin(bool autoUpdate)
@@ -110,11 +112,13 @@ namespace HaulDeck.UI.Pages
             _pluginNote = result switch
             {
                 PluginInstallResult.Installed => "Game plugin updated",
+                PluginInstallResult.InstalledRestartGame => $"Game plugin updated: restart {game.Name} to use it",
                 PluginInstallResult.AlreadyUpToDate => "Game plugin installed",
                 PluginInstallResult.GameRunning => $"Plugin update waiting: restart {game.Name} to finish",
                 PluginInstallResult.NoEmbeddedPlugin => GameInstaller.IsPluginInstalled(s.GameFolder) ? "Game plugin installed (dev build)" : "No game plugin in this dev build",
                 _ => "Couldn't update the game plugin",
             };
+            _pluginPending = result == PluginInstallResult.GameRunning;
             if (result == PluginInstallResult.GameRunning || result == PluginInstallResult.Failed)
                 _pluginActions.Children.Add(Ui.Row(Ui.Secondary("Try again", () => { CheckPlugin(true); Refresh(); })));
         }
@@ -131,8 +135,19 @@ namespace HaulDeck.UI.Pages
             _deckDot.Fill = host.ClientName != null ? Ui.Green : Ui.Muted;
             _deckText.Text = host.ClientName != null ? $"Deck PC connected: {host.ClientName}" : "Deck PC not connected";
 
-            _pluginDot.Fill = _pluginNote.StartsWith("Game plugin") ? Ui.Green : Ui.Amber;
-            _pluginText.Text = _pluginNote;
+            // An update was waiting for the game to close: do it now.
+            if (_pluginPending && !GameInstaller.IsGameRunning(game)) CheckPlugin(autoUpdate: true);
+
+            var note = _pluginNote;
+            var ok = _pluginNote.StartsWith("Game plugin") && !_pluginNote.Contains("restart");
+            if (host.GameConnected && System.Version.TryParse(host.GamePluginVersion, out var running)
+                && running < System.Version.Parse(NeededGamePlugin))
+            {
+                note = $"The game is still using the old game plugin ({running}). Restart {game.Name} to load the new one.";
+                ok = false;
+            }
+            _pluginDot.Fill = ok ? Ui.Green : Ui.Amber;
+            _pluginText.Text = note;
 
             _codeCard.Visibility = host.PairingCode != null ? Visibility.Visible : Visibility.Collapsed;
             _code.Text = host.PairingCode ?? "";

@@ -22,7 +22,7 @@ namespace HaulDeck.Services
         public string ProcessName { get; }  // without .exe
     }
 
-    public enum PluginInstallResult { Installed, AlreadyUpToDate, GameRunning, NoEmbeddedPlugin, Failed }
+    public enum PluginInstallResult { Installed, InstalledRestartGame, AlreadyUpToDate, GameRunning, NoEmbeddedPlugin, Failed }
 
     /// <summary>Finds ETS2/ATS in Steam and installs the HaulDeck game plugin into it.</summary>
     public static class GameInstaller
@@ -74,6 +74,10 @@ namespace HaulDeck.Services
             var target = PluginPath(gameFolder);
             try
             {
+                foreach (var old in Directory.Exists(Path.GetDirectoryName(target))
+                             ? Directory.GetFiles(Path.GetDirectoryName(target), "hauldeck.dll.old-*") : Array.Empty<string>())
+                    try { File.Delete(old); } catch { /* still in use by the game: next time */ }
+
                 if (File.Exists(target) && SameHash(File.ReadAllBytes(target), data))
                     return PluginInstallResult.AlreadyUpToDate;
 
@@ -83,7 +87,20 @@ namespace HaulDeck.Services
             }
             catch (IOException) when (IsGameRunning(game))
             {
-                return PluginInstallResult.GameRunning;   // the game has the old DLL loaded
+                // The game has the old DLL open. Windows lets us rename an open DLL, so move it
+                // aside and put the new one in place: the game picks it up next time it starts.
+                try
+                {
+                    var aside = target + ".old-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                    File.Move(target, aside);
+                    File.WriteAllBytes(target, data);
+                    return PluginInstallResult.InstalledRestartGame;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Plugin swap while game running failed: " + ex.Message);
+                    return PluginInstallResult.GameRunning;
+                }
             }
             catch (UnauthorizedAccessException ex)
             {

@@ -160,6 +160,12 @@ namespace HaulDeck.Map
                 }
                 else _limit.Visibility = Visibility.Collapsed;
 
+                if (s.X == 0 && s.Z == 0)
+                {
+                    _job.Text = "The game isn't sending your position yet. Update HaulDeck on the game PC, then restart the game so the new game plugin loads.";
+                    _route.Text = "";
+                    return;
+                }
                 _job.Text = s.Job != null && !string.IsNullOrEmpty(s.Job.To)
                     ? $"{s.Job.From} → {s.Job.To}" + (string.IsNullOrEmpty(s.Job.Cargo) ? "" : $"\n{s.Job.Cargo}") +
                       (string.IsNullOrEmpty(s.Job.ToCompany) ? "" : $" for {s.Job.ToCompany}")

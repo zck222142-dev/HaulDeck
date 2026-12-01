@@ -24,6 +24,7 @@ namespace HaulDeck.Net
 
         public bool GameConnected { get; private set; }
         public string GameId { get; private set; } = "";
+        public string GamePluginVersion { get; private set; } = "";   // version of the plugin the game has loaded
         public string ClientName { get; private set; }          // null = no deck connected
         public string PairingCode { get; private set; }         // non-null while a new device is pairing
         public string PairingDeviceName { get; private set; }
@@ -106,6 +107,7 @@ namespace HaulDeck.Net
                 {
                     _lastHello = line;
                     GameId = LineConnection.Str(doc, "game") ?? "";
+                    GamePluginVersion = LineConnection.Str(doc, "version") ?? "";
                     Raise();
                 }
                 else if (type == "state")
