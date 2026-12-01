@@ -195,23 +195,14 @@ std::string ValueString(const scs_value_t& v) {
 SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const event_info, const scs_context_t) {
     const auto* info = static_cast<const scs_telemetry_configuration_t*>(event_info);
     if (!info || !info->id || std::strcmp(info->id, SCS_TELEMETRY_CONFIG_job) != 0) return;
-    std::string from, to, fromCo, toCo, cargo, fromName, toName, fromCoName, toCoName;
+    std::string from, to, fromCo, toCo, cargo;   // readable names (the *_id attributes are the ids)
     for (const scs_named_value_t* a = info->attributes; a && a->name; ++a) {
         if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) from = ValueString(a->value);
         else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) to = ValueString(a->value);
         else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company) == 0) fromCo = ValueString(a->value);
         else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company) == 0) toCo = ValueString(a->value);
         else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo) == 0) cargo = ValueString(a->value);
-        // Readable names (SDK 1.14+) win over the ids above.
-        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city_name) == 0) fromName = ValueString(a->value);
-        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city_name) == 0) toName = ValueString(a->value);
-        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company_name) == 0) fromCoName = ValueString(a->value);
-        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company_name) == 0) toCoName = ValueString(a->value);
     }
-    if (!fromName.empty()) from = fromName;
-    if (!toName.empty()) to = toName;
-    if (!fromCoName.empty()) fromCo = fromCoName;
-    if (!toCoName.empty()) toCo = toCoName;
     std::lock_guard<std::mutex> lock(g_stateLock);
     g_state.hasJob = !to.empty();
     g_state.jobFrom = from; g_state.jobTo = to;
