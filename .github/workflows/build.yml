@@ -14,6 +14,8 @@ permissions:
 
 env:
   SCS_SDK_URL: https://download.eurotrucksimulator2.com/scs_sdk_1_17.zip
+  # Official Loupedeck installer: used only on the build machine to compile the deck plugin.
+  LOUPEDECK_URL: https://support.loupedeck.com/hubfs/Knowledge%20Base/LD%20Software%20Downloads/6.4.1/LoupedeckInstaller_6.4.1.364.exe
 
 jobs:
   game-plugin:
@@ -44,6 +46,27 @@ jobs:
         with:
           name: hauldeck-game-plugin
           path: build/plugin/Release/hauldeck.dll
+
+  deck-plugin:
+    name: Deck plugin (Loupedeck / Razer)
+    runs-on: windows-latest
+    continue-on-error: true   # a deck plugin hiccup must never block app releases
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build deck plugin
+        shell: pwsh
+        run: ./ci/build-deck-plugin.ps1 -InstallerUrl "$env:LOUPEDECK_URL"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hauldeck-deck-plugin
+          path: dist-deck/HaulDeck.lplug4
+          if-no-files-found: ignore
 
   app:
     name: HaulDeck app (Windows)
@@ -81,7 +104,7 @@ jobs:
   release:
     name: Publish release (when VERSION changes)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [ game-plugin, app ]
+    needs: [ game-plugin, app, deck-plugin ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -116,4 +139,5 @@ jobs:
           files: |
             dist/hauldeck-app/HaulDeck.exe
             dist/hauldeck-game-plugin/hauldeck.dll
+            dist/hauldeck-deck-plugin/HaulDeck.lplug4
           generate_release_notes: true
