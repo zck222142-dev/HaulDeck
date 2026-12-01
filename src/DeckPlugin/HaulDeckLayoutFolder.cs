@@ -38,10 +38,10 @@ namespace Loupedeck.HaulDeckPlugin
             return preset != null;
         }
 
-        public override PluginDynamicFolderNavigation GetNavigationArea(DeviceType _) => PluginDynamicFolderNavigation.ButtonArea;
+        public override PluginDynamicFolderNavigation GetNavigationArea(DeviceType deviceType) => PluginDynamicFolderNavigation.ButtonArea;
 
         /// <summary>The keys on the page, in layout order. Extra pages are added automatically.</summary>
-        public override IEnumerable<String> GetButtonPressActionNames(DeviceType _)
+        public override IEnumerable<String> GetButtonPressActionNames(DeviceType deviceType)
         {
             var layout = HaulDeckLink.Layout;
             if (layout.Length == 0)
@@ -55,10 +55,10 @@ namespace Loupedeck.HaulDeckPlugin
 
 #if HAULDECK_FOLDER_DIALS
         /// <summary>Dial presets go on the deck's dials.</summary>
-        public override IEnumerable<String> GetEncoderRotateActionNames(DeviceType _) =>
+        public override IEnumerable<String> GetEncoderRotateActionNames(DeviceType deviceType) =>
             HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateAdjustmentName(id)).ToArray();
 
-        public override IEnumerable<String> GetEncoderPressActionNames(DeviceType _) =>
+        public override IEnumerable<String> GetEncoderPressActionNames(DeviceType deviceType) =>
             HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateCommandName(DialPressPrefix + id)).ToArray();
 
         public override void ApplyAdjustment(String actionParameter, Int32 diff) => HaulDeckLink.TurnDial(actionParameter, diff);

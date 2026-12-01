@@ -143,18 +143,32 @@ namespace HaulDeck.Services
                         break;
                     }
 
-                    // Which of our files had errors? e.g. "...\HaulDeckLayoutFolder.cs(57,9): error CS0115: ..."
-                    var failing = Regex.Matches(build.Output, @"(HaulDeck\w+\.cs)\(\d+,\d+\): error")
-                        .Select(m => m.Groups[1].Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    // Which optional features do the errors sit inside? e.g.
+                    // "...\\HaulDeckLayoutFolder.cs(57,9): error CS0115: ..." -> look at line 57.
                     var dropped = false;
-                    foreach (var file in failing)
+                    var realBug = false;
+                    foreach (Match m in Regex.Matches(build.Output, @"(HaulDeck\w+\.cs)\((\d+),\d+\): error"))
                     {
-                        if (featuresByFile.TryGetValue(file, out var list) && list.Count > 0)
+                        var file = m.Groups[1].Value;
+                        var line = int.Parse(m.Groups[2].Value);
+                        var inside = FeaturesAroundLine(Path.Combine(ours, file), line);
+                        if (inside.Count == 0) { realBug = true; continue; }
+                        foreach (var feature in inside)
                         {
-                            log($"  {file} needs a feature this Loupedeck version doesn't have: turning off {list[0]}");
-                            list.RemoveAt(0);
-                            dropped = true;
+                            foreach (var list in featuresByFile.Values)
+                            {
+                                if (list.Remove(feature))
+                                {
+                                    log($"  {file} uses something this Loupedeck version doesn't have: turning off {feature}");
+                                    dropped = true;
+                                }
+                            }
                         }
+                    }
+                    if (realBug && !dropped)
+                    {
+                        log("  This is a bug in HaulDeck itself, not a missing Loupedeck feature.");
+                        break;
                     }
                     if (!dropped) break;   // error in code that has no optional parts: give up
                 }
@@ -416,6 +430,24 @@ namespace HaulDeck.Services
                 .FirstOrDefault(d => Directory.GetFiles(d, "*.cs").Length > 0);
             if (deckDir == null) log("The downloaded source has no deck plugin in it.");
             return deckDir;
+        }
+
+        /// <summary>Which "#if FEATURE" blocks surround a given line of a source file.</summary>
+        private static List<string> FeaturesAroundLine(string path, int lineNumber)
+        {
+            var active = new List<string>();
+            try
+            {
+                var lines = File.ReadAllLines(path);
+                for (int i = 0; i < Math.Min(lineNumber, lines.Length); i++)
+                {
+                    var t = lines[i].Trim();
+                    if (t.StartsWith("#if ")) active.Add(t.Substring(4).Trim());
+                    else if (t.StartsWith("#endif") && active.Count > 0) active.RemoveAt(active.Count - 1);
+                }
+            }
+            catch { }
+            return active.Where(f => f.StartsWith("HAULDECK_")).ToList();
         }
 
         private static void CopySource(string from, string to, string[] features)
