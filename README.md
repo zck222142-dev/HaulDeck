@@ -30,7 +30,8 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 ## Optional extras
 
-* **Live map:** a map window on the deck PC that follows your truck. It learns as you drive: the game only reports where the truck is, so HaulDeck draws and saves every road you drive, and adds cities as you pick up and deliver jobs. It also shows your speed, the speed limit, your job and the GPS distance left. No map data from anyone else is used.
+* **Live map:** a map window on the deck PC that follows your truck. It learns as you drive: the game only reports where the truck is, so HaulDeck draws and saves every road you drive, and adds cities as you pick up and deliver jobs. It also shows your speed, the speed limit, your job and the GPS distance left.
+* **Full map (optional):** on the game PC, **Build full map** reads every road and city from your own game files, including the map DLCs you own, using SCS's official unpacking tool (scs_packer). The deck PC gets a copy and draws all roads dimmed, with the roads you've driven highlighted. Nothing from the game is published or shipped with HaulDeck. Map files are read with HaulDeck's own code, written from public notes on the format.
 * **Deck PC sound and media keys:** play/pause, next and previous, PC volume, and a volume dial for one app you choose on the deck PC (any app that plays sound, such as your browser or a music player).
 
 ## Install (once released)

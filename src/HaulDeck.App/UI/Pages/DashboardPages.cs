@@ -74,6 +74,7 @@ namespace HaulDeck.UI.Pages
                     _pluginActions)),
                 _codeCard,
                 Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
+                MapCards.Host(main),
                 NetworkParts.ConnectionPicker(main, isHost: true),
                 NetworkParts.FirewallHelper(main),
                 DashboardParts.GeneralSettings(main, () => main.Host?.ForgetClients(), "Forget paired decks"));

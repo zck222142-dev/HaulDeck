@@ -207,6 +207,46 @@ namespace HaulDeck.Net
                                 BroadcastToDecks(line);
                                 break;
 
+                            case "fullmap":   // the game PC has a full road map: fetch it if ours is different
+                            {
+                                var game = LineConnection.Str(doc, "game") ?? "";
+                                var id = LineConnection.Str(doc, "id") ?? "";
+                                var have = HaulDeck.Map.FullMap.ReadId(HaulDeck.Map.FullMap.FileFor(game));
+                                if (have != id)
+                                {
+                                    _mapDownload = new System.IO.MemoryStream();
+                                    _mapDownloadId = id;
+                                    FullMapStatus = "Getting the full map from the game PC…";
+                                    conn.Send(new { type = "fullmap_get", id });
+                                    Raise();
+                                }
+                                else FullMapStatus = "Full map ready";
+                                break;
+                            }
+
+                            case "fullmap_chunk":
+                            {
+                                if (_mapDownload == null || LineConnection.Str(doc, "id") != _mapDownloadId) break;
+                                var index = doc.RootElement.GetProperty("index").GetInt32();
+                                var count = doc.RootElement.GetProperty("count").GetInt32();
+                                var bytes = Convert.FromBase64String(LineConnection.Str(doc, "data") ?? "");
+                                _mapDownload.Write(bytes, 0, bytes.Length);
+                                FullMapStatus = $"Getting the full map from the game PC… {100 * (index + 1) / count}%";
+                                if (index + 1 >= count)
+                                {
+                                    var game = LineConnection.Str(doc, "game") ?? "";
+                                    var path = HaulDeck.Map.FullMap.FileFor(game);
+                                    System.IO.File.WriteAllBytes(path + ".download", _mapDownload.ToArray());
+                                    System.IO.File.Move(path + ".download", path, overwrite: true);
+                                    _mapDownload = null;
+                                    FullMapStatus = "Full map ready";
+                                    Log.Write("Full map received for " + game);
+                                    try { FullMapChanged?.Invoke(); } catch { }
+                                }
+                                Raise();
+                                break;
+                            }
+
                             case "hello":     // game plugin hello, relayed by the host
                                 GameConnected = true;
                                 Raise();
@@ -275,6 +315,12 @@ namespace HaulDeck.Net
         // Presses made while the link was briefly down, sent when it comes back (if still fresh).
         private readonly List<(DateTime At, string Type, string Action)> _queue = new List<(DateTime, string, string)>();
         private volatile bool _quickRetry;
+
+        // Full road map from the game PC
+        private System.IO.MemoryStream _mapDownload;
+        private string _mapDownloadId;
+        public string FullMapStatus { get; private set; } = "";
+        public event Action FullMapChanged;
         private DateTime _lastHeard = DateTime.UtcNow;
         private CancellationTokenSource _retryNow = new CancellationTokenSource();
         private static readonly TimeSpan QueueMaxAge = TimeSpan.FromSeconds(4);

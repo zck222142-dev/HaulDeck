@@ -1,13 +1,100 @@
+using System;
 using System.Linq;
+using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using HaulDeck.Services;
 
 namespace HaulDeck.UI.Pages
 {
-    /// <summary>Live map section on the deck PC dashboard.</summary>
+    /// <summary>Map sections: building the full map (game PC) and the live map (deck PC).</summary>
     internal static class MapCards
     {
+        // ---------------- game PC: build the full map from the game files ----------------
+
+        private static bool _building;
+        private static string _progress = "";
+        private static double _fraction;
+        private static readonly StringBuilder _log = new StringBuilder();
+        private static CancellationTokenSource _cancel;
+
+        public static UIElement Host(MainWindow main)
+        {
+            var s = Settings.Current;
+            var status = Ui.Body("", Ui.Text);
+            var bar = new ProgressBar { Height = 8, Minimum = 0, Maximum = 1, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            var logBox = new TextBox
+            {
+                IsReadOnly = true, Height = 160, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12,
+                Background = Ui.Bg, Foreground = Ui.Muted, BorderBrush = Ui.Line, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed,
+            };
+            Button build = null, stop = null, copy = null;
+
+            void Show()
+            {
+                var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(s.Game);
+                var id = HaulDeck.Map.FullMap.ReadId(HaulDeck.Map.FullMap.FileFor(game));
+                string current = null;
+                try { if (GameInstaller.IsGameFolder(s.GameFolder)) current = HaulDeck.Map.FullMapBuilder.Fingerprint(s.GameFolder); } catch { }
+
+                if (_building) status.Text = _progress;
+                else if (id == null) status.Text = "Not built yet. Building reads the map from your game files once (it takes a while and needs a few GB of free disk space for a moment).";
+                else if (current != null && id != current) status.Text = "The game files changed (an update or a new DLC). Build again to get the new roads.";
+                else status.Text = "Full map built. The deck PC gets it automatically.";
+
+                bar.Visibility = _building ? Visibility.Visible : Visibility.Collapsed;
+                bar.Value = _fraction;
+                logBox.Visibility = _log.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                logBox.Text = _log.ToString();
+                logBox.ScrollToEnd();
+                build.IsEnabled = !_building;
+                build.Content = id == null ? "Build full map" : "Build again";
+                stop.Visibility = _building ? Visibility.Visible : Visibility.Collapsed;
+                copy.Visibility = !_building && _log.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            void Later() => main.Dispatcher.BeginInvoke(new Action(Show));
+
+            build = Ui.Primary("Build full map", async () =>
+            {
+                if (!GameInstaller.IsGameFolder(s.GameFolder)) { MessageBox.Show(main, "HaulDeck can't find the game folder. Choose the game again on this page.", "HaulDeck"); return; }
+                _building = true;
+                _log.Clear();
+                _cancel = new CancellationTokenSource();
+                Show();
+                try
+                {
+                    await System.Threading.Tasks.Task.Run(() => HaulDeck.Map.FullMapBuilder.BuildAsync(
+                        s.GameFolder, s.Game,
+                        p => { _progress = p.Text; _fraction = p.Fraction; Later(); },
+                        line => { lock (_log) _log.AppendLine(line); Later(); },
+                        _cancel.Token));
+                    main.Host?.AnnounceFullMap();
+                }
+                catch (OperationCanceledException) { _log.AppendLine("Stopped."); }
+                catch (Exception ex)
+                {
+                    _log.AppendLine("Error: " + ex.Message);
+                    Log.Write("Full map build: " + ex);
+                }
+                _building = false;
+                Show();
+            });
+            stop = Ui.Secondary("Stop", () => _cancel?.Cancel());
+            copy = Ui.Secondary("Copy log", () => { try { Clipboard.SetText(_log.ToString()); } catch { } });
+            Show();
+
+            return Ui.Stack(
+                Ui.Heading("Full map"),
+                Ui.Card(Ui.Stack(
+                    Ui.Body("Reads every road and city from your own game files (including your map DLCs) so the deck PC's map is complete from the start. Uses SCS's official unpacking tool."),
+                    status, bar,
+                    Ui.Row(build, stop, copy),
+                    logBox)));
+        }
+
         // ---------------- deck PC ----------------
 
         public static UIElement Client(MainWindow main)

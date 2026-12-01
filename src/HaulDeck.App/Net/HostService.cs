@@ -204,6 +204,7 @@ namespace HaulDeck.Net
             conn.Send(new { type = "welcome", hostId = settings.HostId, hostName = Environment.MachineName, game = GameId, gameConnected = GameConnected });
             if (_lastHello != null) conn.Send(_lastHello);
             if (_lastStateLine != null) conn.Send(_lastStateLine);
+            SendFullMapInfo(conn);
 
             while (!_cts.IsCancellationRequested && !conn.IsClosed)
             {
@@ -216,6 +217,8 @@ namespace HaulDeck.Net
                     if (type == "press" || type == "down" || type == "up") _game?.Send(line);
                     // Answer pings so the deck PC hears from us even when the game is quiet or closed.
                     else if (type == "ping") conn.Send("{\"type\":\"pong\"}");
+                    // The deck PC wants the full road map (it doesn't have this version yet).
+                    else if (type == "fullmap_get") _ = Task.Run(() => SendFullMapFileAsync(conn));
                 }
             }
 
@@ -228,6 +231,56 @@ namespace HaulDeck.Net
                 ClientName = null;
                 Raise();
                 Log.Write("Deck PC disconnected");
+            }
+        }
+
+        // ================= full road map (built from the game files) =================
+
+        /// <summary>Tell the deck PC which full map we have, after a build or when it connects.</summary>
+        public void AnnounceFullMap()
+        {
+            var c = _client;
+            if (c != null) SendFullMapInfo(c);
+        }
+
+        private static void SendFullMapInfo(LineConnection conn)
+        {
+            var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
+            var path = HaulDeck.Map.FullMap.FileFor(game);
+            var id = HaulDeck.Map.FullMap.ReadId(path);
+            if (id == null) return;
+            conn.Send(new { type = "fullmap", game, id, size = new System.IO.FileInfo(path).Length });
+        }
+
+        private int _sendingMap;
+
+        private async Task SendFullMapFileAsync(LineConnection conn)
+        {
+            if (Interlocked.Exchange(ref _sendingMap, 1) == 1) return;   // already sending
+            try
+            {
+                var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
+                var path = HaulDeck.Map.FullMap.FileFor(game);
+                var id = HaulDeck.Map.FullMap.ReadId(path);
+                if (id == null) return;
+                var bytes = await System.IO.File.ReadAllBytesAsync(path).ConfigureAwait(false);
+                const int chunk = 48 * 1024;
+                var count = (bytes.Length + chunk - 1) / chunk;
+                Log.Write($"Sending full map ({bytes.Length / 1024} KB) to the deck PC");
+                for (int i = 0; i < count && !conn.IsClosed; i++)
+                {
+                    var data = Convert.ToBase64String(bytes, i * chunk, Math.Min(chunk, bytes.Length - i * chunk));
+                    conn.Send(new { type = "fullmap_chunk", game, id, index = i, count, data });
+                    if (i % 4 == 3) await Task.Delay(15).ConfigureAwait(false);   // let truck updates through too
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Full map send failed: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _sendingMap, 0);
             }
         }
 

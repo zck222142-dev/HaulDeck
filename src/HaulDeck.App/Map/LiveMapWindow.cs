@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HaulDeck.Net;
 using HaulDeck.Services;
@@ -43,11 +44,15 @@ namespace HaulDeck.Map
         private readonly ToggleButton _follow;
         private MapStore _store;
         private int _storeVersion = -1;
+        private string _fullMapGame;
+        private volatile bool _fullMapDirty = true;
+        private readonly Func<string> _fullMapStatus;
         private DateTime _lastInfo;
 
-        public LiveMapWindow(Func<TruckState> state, Monitors.Monitor monitor)
+        public LiveMapWindow(Func<TruckState> state, Monitors.Monitor monitor, Func<string> fullMapStatus = null)
         {
             _state = state;
+            _fullMapStatus = fullMapStatus ?? (() => "");
             Title = "HaulDeck map";
             Background = new SolidColorBrush(Color.FromRgb(24, 26, 30));
             Width = 1100; Height = 750;
@@ -126,15 +131,29 @@ namespace HaulDeck.Map
                 var store = MapStore.For(s.Game);
                 if (store != _store) { _store = store; _storeVersion = -1; }
             }
+            if (s != null && !string.IsNullOrEmpty(s.Game) && (_fullMapDirty || _fullMapGame != s.Game))
+            {
+                _fullMapDirty = false;
+                _fullMapGame = s.Game;
+                var game = s.Game;
+                System.Threading.Tasks.Task.Run(() => FullMap.Load(FullMap.FileFor(game)))
+                    .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { _view.SetFullMap(t.Result); UpdateEmpty(); })));
+            }
             if (_store != null && _store.Version != _storeVersion)
             {
                 _storeVersion = _store.Version;
                 _view.SetMap(_store.Roads(), _store.Cities());
             }
             _view.SetTruck(s);
-            _empty.Visibility = (_store == null || _store.IsEmpty) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateEmpty();
             if (DateTime.UtcNow - _lastInfo > TimeSpan.FromMilliseconds(250)) UpdateInfo(s);
         }
+
+        /// <summary>Call when the full map file changed (the deck PC just received a new one).</summary>
+        public void FullMapUpdated() => _fullMapDirty = true;
+
+        private void UpdateEmpty() =>
+            _empty.Visibility = (_store == null || _store.IsEmpty) && !_view.HasFullMap ? Visibility.Visible : Visibility.Collapsed;
 
         private void UpdateInfo(TruckState s)
         {
@@ -182,7 +201,11 @@ namespace HaulDeck.Map
             if (_store != null)
             {
                 var km = _store.KnownKm;
-                _learned.Text = $"Map learned: {(metric ? $"{km:0} km" : $"{km / 1.60934:0} mi")} of road, {_store.Cities().Count} cities";
+                _learned.Text = $"You've driven {(metric ? $"{km:0} km" : $"{km / 1.60934:0} mi")} of road" +
+                                (_view.HasFullMap ? "" : $", {_store.Cities().Count} cities found");
+                var fm = _fullMapStatus();
+                if (!string.IsNullOrEmpty(fm) && fm != "Full map ready") _learned.Text += "\n" + fm;
+                else if (!_view.HasFullMap) _learned.Text += "\nTip: build the full map on the game PC to see every road.";
             }
         }
 
@@ -225,6 +248,17 @@ namespace HaulDeck.Map
     {
         private List<(float X, float Z)[]> _roads = new List<(float, float)[]>();
         private List<MapCity> _cities = new List<MapCity>();
+
+        // Full map from the game files, drawn into a picture that's only redrawn when needed.
+        private FullMap _full;
+        private Dictionary<(int, int), List<float[]>> _fullCells;
+        private const double FullCellSize = 10000;   // metres
+        private RenderTargetBitmap _layer;
+        private Rect _layerWorld;          // the part of the world the picture covers
+        private double _layerScale;
+        private DispatcherTimer _layerTimer;
+        private bool _rebuildQueued;
+        public bool HasFullMap => _full != null && _full.Roads.Count > 0;
         private StreamGeometry _roadGeometry;
         private TruckState _truck;
 
@@ -245,6 +279,8 @@ namespace HaulDeck.Map
         private static readonly Brush Background = new SolidColorBrush(Color.FromRgb(24, 26, 30));
         private static readonly Pen RoadCasing = Frozen(new Pen(new SolidColorBrush(Color.FromRgb(20, 22, 25)), 1));
         private static readonly Brush RoadBrush = new SolidColorBrush(Color.FromRgb(98, 108, 122));
+        private static readonly Brush DrivenBrush = new SolidColorBrush(Color.FromRgb(110, 170, 235));   // roads you've driven (on top of the full map)
+        private static readonly Brush FullRoadBrush = new SolidColorBrush(Color.FromRgb(72, 78, 88));
         private static readonly Brush CityDot = new SolidColorBrush(Color.FromRgb(240, 240, 240));
         private static readonly Brush TruckBrush = new SolidColorBrush(Color.FromRgb(232, 152, 40));
         private static readonly Brush DestBrush = new SolidColorBrush(Color.FromRgb(80, 200, 120));
@@ -286,6 +322,101 @@ namespace HaulDeck.Map
                 InvalidateVisual();
                 e.Handled = true;
             };
+        }
+
+        public void SetFullMap(FullMap map)
+        {
+            _full = map;
+            _fullCells = new Dictionary<(int, int), List<float[]>>();
+            if (map != null)
+                foreach (var line in map.Roads.Concat(map.Junctions))
+                {
+                    if (line.Length < 4) continue;
+                    var key = ((int)Math.Floor(line[0] / FullCellSize), (int)Math.Floor(line[1] / FullCellSize));
+                    if (!_fullCells.TryGetValue(key, out var list)) _fullCells[key] = list = new List<float[]>();
+                    list.Add(line);
+                }
+            _layer = null;
+            if (map != null && map.Roads.Count > 0 && _truck == null && !_centred && map.Cities.Count > 0)
+            {
+                _cx = map.Cities.Average(c => c.X); _cz = map.Cities.Average(c => c.Z); _scale = 0.004;
+            }
+            InvalidateVisual();
+        }
+
+        /// <summary>Draw the full map for the current view into a picture (a bit bigger than the screen).</summary>
+        private void RebuildLayer()
+        {
+            _layer = null;
+            if (_fullCells == null || _fullCells.Count == 0 || ActualWidth < 10 || ActualHeight < 10) return;
+
+            int pw = (int)Math.Min(ActualWidth * 2, 4096), ph = (int)Math.Min(ActualHeight * 2, 4096);
+            var world = new Rect(_cx - pw / 2.0 / _scale, _cz - ph / 2.0 / _scale, pw / _scale, ph / _scale);
+            var minStep = 1.5 / _scale;   // skip points closer than ~1.5 px: much faster when zoomed out
+
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                int x0 = (int)Math.Floor(world.Left / FullCellSize) - 1, x1 = (int)Math.Floor(world.Right / FullCellSize) + 1;
+                int z0 = (int)Math.Floor(world.Top / FullCellSize) - 1, z1 = (int)Math.Floor(world.Bottom / FullCellSize) + 1;
+                for (int cx = x0; cx <= x1; cx++)
+                    for (int cz = z0; cz <= z1; cz++)
+                    {
+                        if (!_fullCells.TryGetValue((cx, cz), out var lines)) continue;
+                        foreach (var l in lines)
+                        {
+                            double lx = l[0], lz = l[1];
+                            ctx.BeginFigure(new Point((lx - world.Left) * _scale, (lz - world.Top) * _scale), false, false);
+                            for (int i = 2; i < l.Length; i += 2)
+                            {
+                                double x = l[i], z = l[i + 1];
+                                bool last = i + 2 >= l.Length;
+                                if (!last && Math.Abs(x - lx) + Math.Abs(z - lz) < minStep) continue;
+                                ctx.LineTo(new Point((x - world.Left) * _scale, (z - world.Top) * _scale), true, false);
+                                lx = x; lz = z;
+                            }
+                        }
+                    }
+            }
+            g.Freeze();
+
+            var width = Math.Clamp(1 + _scale * 5, 1, 9);
+            var pen = new Pen(FullRoadBrush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen()) dc.DrawGeometry(null, pen, g);
+            var bmp = new RenderTargetBitmap(pw, ph, 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(visual);
+            bmp.Freeze();
+            _layer = bmp;
+            _layerWorld = world;
+            _layerScale = _scale;
+        }
+
+        /// <summary>Redraw the picture soon (after zooming stops), or now if the view left it.</summary>
+        private void CheckLayer()
+        {
+            if (_fullCells == null || _fullCells.Count == 0) return;
+            var view = new Rect(_cx - ActualWidth / 2 / _scale, _cz - ActualHeight / 2 / _scale, ActualWidth / _scale, ActualHeight / _scale);
+            bool outside = _layer == null || !_layerWorld.Contains(view);
+            bool zoomed = _layer != null && Math.Abs(_layerScale - _scale) / _scale > 0.01;
+            if (outside && (_layer == null || !zoomed))
+            {
+                // Redraw right after this frame (not inside it).
+                if (_rebuildQueued) return;
+                _rebuildQueued = true;
+                Dispatcher.BeginInvoke(new Action(() => { _rebuildQueued = false; RebuildLayer(); InvalidateVisual(); }), DispatcherPriority.Background);
+                return;
+            }
+            if (outside || zoomed)
+            {
+                if (_layerTimer == null)
+                {
+                    _layerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                    _layerTimer.Tick += (_, __) => { _layerTimer.Stop(); RebuildLayer(); InvalidateVisual(); };
+                }
+                _layerTimer.Stop();
+                _layerTimer.Start();
+            }
         }
 
         public void SetMap(List<(float X, float Z)[]> roads, List<MapCity> cities)
@@ -348,12 +479,21 @@ namespace HaulDeck.Map
         {
             dc.DrawRectangle(Background, null, new Rect(0, 0, ActualWidth, ActualHeight));
 
+            // Full map (from the game files), underneath everything.
+            CheckLayer();
+            if (_layer != null)
+            {
+                var tl = ToScreen(_layerWorld.Left, _layerWorld.Top);
+                var br = ToScreen(_layerWorld.Right, _layerWorld.Bottom);
+                dc.DrawImage(_layer, new Rect(tl, br));
+            }
+
             // Roads: drawn in world units, so the pen is scaled back to a few pixels wide.
             if (_roadGeometry != null)
             {
                 var widthPx = Math.Clamp(2 + _scale * 6, 2, 12);
                 var casing = new Pen(RoadCasing.Brush, (widthPx + 2) / _scale) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-                var road = new Pen(RoadBrush, widthPx / _scale) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                var road = new Pen(HasFullMap ? DrivenBrush : RoadBrush, widthPx / _scale) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
                 dc.PushTransform(new MatrixTransform(_scale, 0, 0, _scale, ActualWidth / 2 - _cx * _scale, ActualHeight / 2 - _cz * _scale));
                 dc.DrawGeometry(null, casing, _roadGeometry);
                 dc.DrawGeometry(null, road, _roadGeometry);
@@ -365,21 +505,29 @@ namespace HaulDeck.Map
             // Job destination, if the map already knows that city.
             MapCity dest = null;
             if (_truck?.Job != null && !string.IsNullOrEmpty(_truck.Job.To))
-                dest = _cities.FirstOrDefault(c => string.Equals(c.Name, _truck.Job.To, StringComparison.OrdinalIgnoreCase));
+                dest = (_full?.Cities ?? new List<MapCity>()).Concat(_cities)
+                    .FirstOrDefault(c => string.Equals(c.Name, _truck.Job.To, StringComparison.OrdinalIgnoreCase));
             if (dest != null && _truck != null)
             {
                 var dash = new Pen(DestBrush, 2) { DashStyle = DashStyles.Dash };
                 dc.DrawLine(dash, ToScreen(_truck.X, _truck.Z), ToScreen(dest.X, dest.Z));
             }
 
-            // Cities
-            foreach (var c in _cities)
+            // Cities: from the full map (all of them) plus the ones learned from jobs, without overlapping labels.
+            var allCities = (_full?.Cities ?? new List<MapCity>()).Concat(_cities)
+                .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            var taken = new List<Rect>();
+            var fontSize = _scale < 0.003 ? 11 : _scale < 0.02 ? 13 : 15;
+            foreach (var c in allCities.OrderByDescending(c => c == dest || string.Equals(c.Name, dest?.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 var p = ToScreen(c.X, c.Z);
                 if (p.X < -200 || p.Y < -50 || p.X > ActualWidth + 200 || p.Y > ActualHeight + 50) continue;
-                var isDest = c == dest;
-                dc.DrawEllipse(isDest ? DestBrush : CityDot, null, p, isDest ? 7 : 5, isDest ? 7 : 5);
-                var text = new FormattedText(c.Name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, _scale < 0.02 ? 12 : 15, isDest ? DestBrush : CityDot, dpi);
+                var isDest = dest != null && string.Equals(c.Name, dest.Name, StringComparison.OrdinalIgnoreCase);
+                var text = new FormattedText(c.Name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, fontSize, isDest ? DestBrush : CityDot, dpi);
+                var box = new Rect(p.X - 6, p.Y - text.Height / 2, text.Width + 16, text.Height);
+                if (!isDest && taken.Any(t => t.IntersectsWith(box))) continue;
+                taken.Add(box);
+                dc.DrawEllipse(isDest ? DestBrush : CityDot, null, p, isDest ? 7 : 4, isDest ? 7 : 4);
                 dc.DrawText(text, new Point(p.X + 9, p.Y - text.Height / 2));
             }
 

@@ -155,8 +155,11 @@ namespace HaulDeck
             var s = Settings.Current;
             var monitors = Services.Monitors.List();
             var monitor = monitors.FirstOrDefault(m => m.Name == s.MapMonitor) ?? monitors.LastOrDefault();
-            _map = new HaulDeck.Map.LiveMapWindow(() => Client?.LastState, monitor);
-            _map.Closed += (_, __) => _map = null;
+            _map = new HaulDeck.Map.LiveMapWindow(() => Client?.LastState, monitor, () => Client?.FullMapStatus ?? "");
+            var client = Client;
+            Action onMap = () => Dispatcher.BeginInvoke(new Action(() => _map?.FullMapUpdated()));
+            if (client != null) client.FullMapChanged += onMap;
+            _map.Closed += (_, __) => { if (client != null) client.FullMapChanged -= onMap; _map = null; };
             _map.Show();
         }
 
