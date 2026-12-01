@@ -16,8 +16,8 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
  Game PC (Host)                                   Deck PC (Client)
 ┌───────────────────────────────┐   LAN (Wi-Fi)  ┌───────────────────────────────┐
 │ ETS2 / ATS                    │                │ HaulDeck app (Client mode)     │
-│  └─ hauldeck.dll (game plugin)│                │  └─ deck plugin (Loupedeck /   │
-│       telemetry + input device│                │     Razer Stream Controller)   │
+│  └─ hauldeck.dll (game plugin)│                │  └─ deck plugin (Loupedeck,    │
+│       telemetry + input device│                │     Razer or Elgato)           │
 │       ▲ localhost             │                │                                │
 │ HaulDeck app (Host mode) ◄────┼────────────────┼──► (Wi-Fi or wired)            │
 └───────────────────────────────┘                └───────────────────────────────┘
@@ -25,7 +25,13 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 * **`src/GamePlugin`**: C++ plugin that ETS2/ATS loads. It reads telemetry, registers a "HaulDeck" input device, and talks to the Host app on `127.0.0.1:47801`.
 * **HaulDeck app**: a single installer. On first run it asks whether this PC is the **Host** (game) or the **Client** (deck), then walks you through setup.
-* **`src/DeckPlugin`**: the Loupedeck / Razer Stream Controller plugin. The HaulDeck app builds it on the deck PC (**Build & install deck plugin**), because building needs Loupedeck's own `PluginApi.dll`, which isn't redistributable. Requires the free .NET 8 SDK.
+* **`src/DeckPlugin`**: the Loupedeck / Razer Stream Controller plugin. GitHub builds it with each release, and **Install deck plugin** in the app downloads it. Nothing else is needed on the deck PC. (Building it on your own PC is still there as an advanced option, and needs the free .NET 8 SDK.)
+* **`src/ElgatoPlugin`**: the Elgato Stream Deck plugin (preview). Plain Node.js with no extra packages. **Install Stream Deck plugin** in the app downloads it, and the Stream Deck software installs it.
+
+## Optional extras
+
+* **Map on a second screen:** the game PC sends a picture of the in-game GPS, and the deck PC shows it full screen on the screen you pick. On the game PC, press **Choose map area** and drag a box around the GPS. Works best with the game in borderless or windowed fullscreen.
+* **Deck PC sound and media keys:** play/pause, next and previous, PC volume, and a volume dial for one app you choose on the deck PC (any app that plays sound, such as your browser or a music player).
 
 ## Install (once released)
 
@@ -44,9 +50,10 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] Three premade layouts + custom (test pad)
 - [x] Layouts on the deck: one "HaulDeck Layout" key opens your chosen layout and follows changes made in the app
 - [x] Preset editor: keys and dials, repeat on/off, conditions, starter templates
-- [ ] Extras: deck buttons for apps on the deck PC (for example, the volume of music playing in your browser)
-- [ ] Map on a second monitor
-- [ ] More decks (Elgato Stream Deck, …)
+- [x] Deck plugin ready-made with each release (no SDK needed on the deck PC)
+- [x] Extras: media keys, PC volume and a per-app volume dial on the deck PC
+- [x] Map on a second screen
+- [x] Elgato Stream Deck plugin (preview)
 
 ## Releasing a new version
 

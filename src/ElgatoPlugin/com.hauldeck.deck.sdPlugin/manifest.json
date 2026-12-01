@@ -1,0 +1,60 @@
+{
+  "Name": "HaulDeck",
+  "Version": "0.0.0.0",
+  "Author": "HaulDeck",
+  "Description": "Truck controls for Euro Truck Simulator 2 and American Truck Simulator, through the HaulDeck app.",
+  "URL": "https://zck222142-dev.github.io/HaulDeck/",
+  "UUID": "com.hauldeck.deck",
+  "Icon": "imgs/plugin",
+  "Category": "HaulDeck",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "bin/plugin.js",
+  "PropertyInspectorPath": "pi/settings.html",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.4" },
+  "OS": [ { "Platform": "windows", "MinimumVersion": "10" } ],
+  "Nodejs": { "Version": "20", "Debug": "disabled" },
+  "Actions": [
+    {
+      "Name": "Layout key",
+      "UUID": "com.hauldeck.deck.slot",
+      "Icon": "imgs/action",
+      "Tooltip": "Follows your HaulDeck layout. Fill your deck with these and pick a layout in the app.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "imgs/key", "ShowTitle": false } ]
+    },
+    {
+      "Name": "Truck control",
+      "UUID": "com.hauldeck.deck.truck",
+      "Icon": "imgs/action",
+      "Tooltip": "One truck control you choose: lights, engine, cruise, suspension, trailer…",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "imgs/key", "ShowTitle": false } ]
+    },
+    {
+      "Name": "Preset",
+      "UUID": "com.hauldeck.deck.preset",
+      "Icon": "imgs/action",
+      "Tooltip": "Runs a preset you made in the HaulDeck app.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "imgs/key", "ShowTitle": false } ]
+    },
+    {
+      "Name": "Speed",
+      "UUID": "com.hauldeck.deck.speed",
+      "Icon": "imgs/action",
+      "Tooltip": "Shows speed and cruise. Press to switch mph / km/h.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "imgs/key", "ShowTitle": false } ]
+    },
+    {
+      "Name": "Dial",
+      "UUID": "com.hauldeck.deck.dial",
+      "Icon": "imgs/action",
+      "Tooltip": "Stream Deck + dial: volume or a HaulDeck dial preset.",
+      "Controllers": [ "Encoder" ],
+      "Encoder": { "layout": "$A1", "TriggerDescription": { "Rotate": "Adjust", "Push": "Press" } },
+      "States": [ { "Image": "imgs/key" } ]
+    }
+  ]
+}

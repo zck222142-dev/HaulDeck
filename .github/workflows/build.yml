@@ -69,6 +69,28 @@ jobs:
           path: dist-deck/HaulDeck.lplug4
           if-no-files-found: ignore
 
+  elgato-plugin:
+    name: Deck plugin (Elgato Stream Deck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check and package
+        run: |
+          VER="$(tr -d '[:space:]' < VERSION)"
+          PLUG=src/ElgatoPlugin/com.hauldeck.deck.sdPlugin
+          node --check "$PLUG/bin/plugin.js"
+          node --check "$PLUG/bin/controls.js"
+          node -e "const f='$PLUG/manifest.json',m=require('./'+f);m.Version='$VER.0';require('fs').writeFileSync(f,JSON.stringify(m,null,2))"
+          mkdir -p dist-elgato
+          (cd src/ElgatoPlugin && zip -r ../../dist-elgato/HaulDeck.streamDeckPlugin com.hauldeck.deck.sdPlugin)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hauldeck-elgato-plugin
+          path: dist-elgato/HaulDeck.streamDeckPlugin
+
   app:
     name: HaulDeck app (Windows)
     needs: [ game-plugin ]
@@ -104,8 +126,8 @@ jobs:
 
   release:
     name: Publish release (when VERSION changes)
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.game-plugin.result == 'success' && needs.app.result == 'success'
-    needs: [ game-plugin, app, deck-plugin ]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.game-plugin.result == 'success' && needs.app.result == 'success' && needs.elgato-plugin.result == 'success'
+    needs: [ game-plugin, app, deck-plugin, elgato-plugin ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,4 +163,5 @@ jobs:
             dist/hauldeck-app/HaulDeck.exe
             dist/hauldeck-game-plugin/hauldeck.dll
             dist/hauldeck-deck-plugin/HaulDeck.lplug4
+            dist/hauldeck-elgato-plugin/HaulDeck.streamDeckPlugin
           generate_release_notes: true

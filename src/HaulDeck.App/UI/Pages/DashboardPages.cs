@@ -275,7 +275,7 @@ namespace HaulDeck.UI.Pages
             _gameText.Text = gameUp ? "Game running" : "Game not running";
 
             _deckDot.Fill = c.DeckPluginConnected ? Ui.Green : Ui.Muted;
-            _deckText.Text = c.DeckPluginConnected ? "Deck plugin connected" : "Deck plugin not connected (install it below, then open the Loupedeck app)";
+            _deckText.Text = c.DeckPluginConnected ? "Deck plugin connected" : (Settings.Current.DeckBrand == "elgato" ? "Deck plugin not connected (install it below, then open the Stream Deck app)" : "Deck plugin not connected (install it below, then open the Loupedeck app)");
 
             var st = c.LastState;
             _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";

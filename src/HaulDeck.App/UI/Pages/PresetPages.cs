@@ -54,7 +54,7 @@ namespace HaulDeck.UI.Pages
             {
                 var preset = p;
                 var what = preset.IsDial ? "Dial" : preset.Repeat ? "Key · repeats until pressed again" : "Key";
-                var where = preset.Slot > 0 ? $" · Loupedeck: \"{(preset.IsDial ? "Preset dial" : "Preset key")} {preset.Slot}\"" : "";
+                var where = preset.Slot > 0 ? $" · On the deck: \"{(preset.IsDial ? "Preset dial" : "Preset key")} {preset.Slot}\"" : "";
                 var onDeck = preset.ShowOnDeck ? " · on HaulDeck Layout page" : "";
 
                 var buttons = new List<UIElement>
@@ -301,7 +301,7 @@ namespace HaulDeck.UI.Pages
             Main.Client?.PushLayout();
 
             var where = _p.ShowOnDeck ? "It's on your HaulDeck Layout page" : "It's saved";
-            var slot = _p.Slot > 0 ? $", and in Loupedeck as \"{(_p.IsDial ? "Preset dial" : "Preset key")} {_p.Slot}\"" : "";
+            var slot = _p.Slot > 0 ? $", and on the deck as \"{(_p.IsDial ? "Preset dial" : "Preset key")} {_p.Slot}\"" : "";
             Navigate(new PresetsPage(Main, $"\"{_p.Name}\" {(_isNew ? "created" : "saved")}. {where}{slot}."));
         }
     }

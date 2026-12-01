@@ -13,6 +13,7 @@ namespace HaulDeck.UI.Pages
         public static UIElement Create(MainWindow main)
         {
             var s = Settings.Current;
+            if (s.DeckBrand == "elgato") return Elgato(main);
             var current = AppInfo.Version.ToString(3);
             var status = Ui.Body("", Ui.Text);
             var extra = new StackPanel();
@@ -110,6 +111,48 @@ namespace HaulDeck.UI.Pages
                     log,
                     Ui.Row(Ui.Secondary("Keyboard acting weird? Release stuck Ctrl/Alt/Shift", () =>
                         DeckPluginBuilder.ReleaseModifierKeys())))));
+        }
+
+        /// <summary>Elgato Stream Deck version of the card.</summary>
+        private static UIElement Elgato(MainWindow main)
+        {
+            var s = Settings.Current;
+            var current = AppInfo.Version.ToString(3);
+            var status = Ui.Body(string.IsNullOrEmpty(s.DeckPluginVersion)
+                ? "Not installed yet. Press Install: it downloads the plugin and the Stream Deck software asks to install it."
+                : s.DeckPluginVersion != current
+                    ? $"Installed from {s.DeckPluginVersion}. HaulDeck is now {current}: press Reinstall to update it too."
+                    : $"Installed (version {current}).", Ui.Text);
+            var log = Ui.Body("");
+            Button install = null;
+            install = Ui.Primary(string.IsNullOrEmpty(s.DeckPluginVersion) ? "Install Stream Deck plugin" : "Reinstall Stream Deck plugin", async () =>
+            {
+                install.IsEnabled = false;
+                log.Text = "";
+                var result = await ElgatoPlugin.DownloadAndInstallAsync(line =>
+                    main.Dispatcher.BeginInvoke(new Action(() => log.Text += line + Environment.NewLine)));
+                install.IsEnabled = true;
+                if (result == DeckPluginBuilder.Result.Ok)
+                {
+                    status.Text = "Done! In the Stream Deck app, find the HaulDeck group on the right. Fill your keys with \"Layout key\": they follow the layout you pick in HaulDeck.";
+                    status.Foreground = Ui.Green;
+                }
+                else
+                {
+                    status.Text = result == DeckPluginBuilder.Result.NeedsLoupedeck
+                        ? "Install the Elgato Stream Deck software first, then press the button again."
+                        : "That didn't work. See the message below.";
+                    status.Foreground = Ui.Amber;
+                }
+            });
+
+            return Ui.Stack(
+                Ui.Heading("Deck plugin"),
+                Ui.Card(Ui.Stack(
+                    Ui.Body("This puts the HaulDeck keys (and dials on Stream Deck +) in your Elgato Stream Deck software. Preview: tell the developer if anything looks off."),
+                    status,
+                    Ui.Row(install),
+                    log)));
         }
 
         private static UIElement CopyButton(TextBox log) =>

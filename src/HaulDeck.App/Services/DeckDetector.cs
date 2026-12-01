@@ -34,7 +34,7 @@ namespace HaulDeck.Services
             new DeckBrand("razer", "Razer", "Loupedeck software", true, "Stream Controller", "Stream Controller X"),
             new DeckBrand("loupedeck", "Loupedeck", "Loupedeck software", true, "Live", "Live S", "CT"),
             new DeckBrand("logitech", "Logitech", "Logi Options+", true, "MX Creative Console"),
-            new DeckBrand("elgato", "Elgato", "Stream Deck software", false, "Stream Deck", "Stream Deck MK.2", "Stream Deck XL", "Stream Deck +", "Stream Deck Mini"),
+            new DeckBrand("elgato", "Elgato", "Stream Deck software", true, "Stream Deck", "Stream Deck MK.2", "Stream Deck XL", "Stream Deck +", "Stream Deck Mini"),
         };
 
         public static DeckBrand Get(string id) => Brands.FirstOrDefault(b => b.Id == id);

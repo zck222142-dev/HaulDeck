@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 13px; color: #d8d8d8; background: transparent; margin: 8px 12px; }
+  label { display: block; margin: 10px 0 4px; color: #9a9a9a; }
+  select, input { width: 100%; box-sizing: border-box; background: #3d3d3d; color: #e8e8e8; border: 0; border-radius: 3px; padding: 5px 6px; font-size: 13px; }
+  p { color: #9a9a9a; line-height: 1.4; margin: 10px 0 0; }
+  .hide { display: none; }
+</style>
+<script src="../bin/controls.js"></script>
+</head>
+<body>
+  <div id="truck" class="hide">
+    <label for="control">Control</label>
+    <select id="control"></select>
+    <p>Engine, horns, suspension and the trailer brake work while you hold the key.</p>
+  </div>
+
+  <div id="slot" class="hide">
+    <label for="slotNum">Layout key</label>
+    <select id="slotNum"></select>
+    <p>Shows the control your HaulDeck layout puts in this spot. Pick a layout in the HaulDeck app and the keys follow it.</p>
+  </div>
+
+  <div id="preset" class="hide">
+    <label for="presetNum">Preset key number</label>
+    <select id="presetNum"></select>
+    <p>Make presets in the HaulDeck app (Presets page). Each preset gets a key number.</p>
+  </div>
+
+  <div id="dial" class="hide">
+    <label for="dialSel">Dial does</label>
+    <select id="dialSel">
+      <option value="auto">Follow my HaulDeck layout</option>
+      <option value="pc:app_volume">App volume (choose the app in HaulDeck)</option>
+      <option value="pc:sys_volume">PC volume</option>
+    </select>
+    <p>Dial presets made in the HaulDeck app show up when you choose "Follow my HaulDeck layout".</p>
+  </div>
+
+  <div id="speed" class="hide">
+    <p>Shows your speed and cruise control. Press the key to switch between mph and km/h.</p>
+  </div>
+
+<script>
+  let ws, ctx, settings = {};
+  const $ = id => document.getElementById(id);
+
+  function fill() {
+    const sel = $("control");
+    let group = null, og = null;
+    sel.add(new Option("— choose —", ""));
+    for (const c of HaulDeckControls.CONTROLS) {
+      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = group; sel.appendChild(og); }
+      og.appendChild(new Option(c.label, c.id));
+    }
+    $("slotNum").add(new Option("Automatic (from where the key is)", "0"));
+    for (let i = 1; i <= 32; i++) $("slotNum").add(new Option("Key " + i, String(i)));
+    for (let i = 1; i <= 24; i++) $("presetNum").add(new Option("Preset " + i, String(i)));
+  }
+
+  function save() {
+    ws.send(JSON.stringify({ event: "setSettings", context: ctx, payload: settings }));
+  }
+
+  // Called by the Stream Deck app.
+  function connectElgatoStreamDeckSocket(port, uuid, registerEvent, infoJson, actionInfoJson) {
+    ctx = uuid;
+    const actionInfo = JSON.parse(actionInfoJson || "{}");
+    settings = (actionInfo.payload && actionInfo.payload.settings) || {};
+    const kind = (actionInfo.action || "").split(".").pop();
+    fill();
+    if ($(kind)) $(kind).classList.remove("hide");
+
+    $("control").value = settings.control || "";
+    $("slotNum").value = String(settings.slot || 0);
+    $("presetNum").value = String(settings.slot || 1);
+    $("dialSel").value = settings.dial || "auto";
+
+    $("control").onchange = () => { settings.control = $("control").value; save(); };
+    $("slotNum").onchange = () => { settings.slot = Number($("slotNum").value); save(); };
+    $("presetNum").onchange = () => { settings.slot = Number($("presetNum").value); save(); };
+    $("dialSel").onchange = () => { settings.dial = $("dialSel").value; save(); };
+
+    ws = new WebSocket("ws://127.0.0.1:" + port);
+    ws.onopen = () => ws.send(JSON.stringify({ event: registerEvent, uuid }));
+  }
+</script>
+</body>
+</html>
