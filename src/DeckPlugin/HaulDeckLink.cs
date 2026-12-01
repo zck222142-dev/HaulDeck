@@ -41,6 +41,10 @@ namespace Loupedeck.HaulDeckPlugin
 
         public static HaulDeckPreset PresetInSlot(String kind, Int32 slot) => Array.Find(Presets, p => p.Kind == kind && p.Slot == slot);
 
+        /// <summary>Raw touch report, shown in the app's "Recent presses" list for troubleshooting.</summary>
+        public static void Touch(String key, String ev) =>
+            SendRaw("{\"type\":\"touch\",\"key\":" + JsonSerializer.Serialize(key) + ",\"ev\":\"" + ev + "\"}");
+
         public static void RunPreset(String id) => SendRaw("{\"type\":\"preset\",\"id\":" + JsonSerializer.Serialize(id) + "}");
         public static void TurnDial(String id, Int32 diff) => SendRaw("{\"type\":\"dial\",\"id\":" + JsonSerializer.Serialize(id) + ",\"diff\":" + diff + "}");
         public static void PressDial(String id) => SendRaw("{\"type\":\"dial_press\",\"id\":" + JsonSerializer.Serialize(id) + "}");

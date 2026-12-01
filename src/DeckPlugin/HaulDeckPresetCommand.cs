@@ -35,7 +35,7 @@ namespace Loupedeck.HaulDeckPlugin
         protected override void RunCommand(String actionParameter)
         {
             var preset = Slot(actionParameter);
-            if (preset != null && !HaulDeckActions.RecentlyTouched("slot:" + actionParameter)) HaulDeckLink.RunPreset(preset.Id);
+            if (preset != null) HaulDeckActions.PressFromCommand("slot:" + actionParameter, () => HaulDeckLink.RunPreset(preset.Id));
         }
 
 #if HAULDECK_PRESET_TOUCH
@@ -44,12 +44,9 @@ namespace Loupedeck.HaulDeckPlugin
         {
             var preset = Slot(actionParameter);
             if (preset == null) return base.ProcessTouchEvent(actionParameter, touchEvent);
-            if (touchEvent.EventType == DeviceTouchEventType.TouchDown)
-            {
-                HaulDeckActions.MarkTouched("slot:" + actionParameter);
-                HaulDeckLink.RunPreset(preset.Id);
-            }
-            return true;
+            var id = preset.Id;
+            return HaulDeckActions.Touch("slot:" + actionParameter, touchEvent.EventType.ToString(), () => HaulDeckLink.RunPreset(id))
+                || base.ProcessTouchEvent(actionParameter, touchEvent);
         }
 #endif
 

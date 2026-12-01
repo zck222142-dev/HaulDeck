@@ -34,17 +34,8 @@ namespace Loupedeck.HaulDeckPlugin
             if (!HaulDeckActions.ById.ContainsKey(actionParameter))
                 return base.ProcessTouchEvent(actionParameter, touchEvent);
 
-            switch (touchEvent.EventType)
-            {
-                case DeviceTouchEventType.TouchDown:
-                    HaulDeckActions.TouchDown(actionParameter);
-                    break;
-                case DeviceTouchEventType.TouchUp:
-                case DeviceTouchEventType.LongRelease:
-                    HaulDeckActions.TouchUp(actionParameter);
-                    break;
-            }
-            return true;   // handled here, so Loupedeck's own tap detection can't double-fire or miss
+            return HaulDeckActions.Touch(actionParameter, touchEvent.EventType.ToString())
+                || base.ProcessTouchEvent(actionParameter, touchEvent);
         }
 #endif
 

@@ -338,7 +338,7 @@ namespace HaulDeck.Net
             lock (_recent)
             {
                 _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {source,-6}  {verb,-7}  {label}{(ok ? "" : queued ? "   (link waking up: will send)" : "   (not sent: no link)")}");
-                while (_recent.Count > 14) _recent.RemoveLast();
+                while (_recent.Count > 30) _recent.RemoveLast();
             }
             Raise();
             return ok;
@@ -392,6 +392,19 @@ namespace HaulDeck.Net
                     {
                         var action = LineConnection.Str(doc, "action");
                         if (!string.IsNullOrEmpty(action)) SendInput(type, action, "deck");
+                    }
+                    else if (type == "touch")
+                    {
+                        // What the deck's touch screen reported (for the Recent presses list).
+                        var key = LineConnection.Str(doc, "key") ?? "";
+                        var ev = LineConnection.Str(doc, "ev") ?? "";
+                        var label = Catalog.Find(key)?.Label ?? key;
+                        lock (_recent)
+                        {
+                            _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {"touch",-6}  {ev,-7}  {label}");
+                            while (_recent.Count > 30) _recent.RemoveLast();
+                        }
+                        Raise();
                     }
                     else if (type == "preset")
                     {

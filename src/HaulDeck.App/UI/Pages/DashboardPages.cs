@@ -175,7 +175,7 @@ namespace HaulDeck.UI.Pages
                 Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
                 _pad,
                 Ui.Heading("Recent presses"),
-                Ui.Body("Every press sent to the truck and where it came from (deck, app or preset). Handy for spotting double presses."),
+                Ui.Body("Newest at the top. \"touch\" lines are what the deck's screen felt. \"deck\" lines are what was sent to the truck. If a touch shows up but nothing was sent right after it, the deck plugin skipped it."),
                 Ui.Card(_recent),
                 Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
                        Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))),

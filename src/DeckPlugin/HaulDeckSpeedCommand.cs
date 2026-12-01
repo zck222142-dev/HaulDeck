@@ -23,10 +23,15 @@ namespace Loupedeck.HaulDeckPlugin
         protected override BitmapImage GetCommandImage(String actionParameter, PluginImageSize imageSize) =>
             HaulDeckActions.DrawSpeed(imageSize);
 
+        private DateTime _lastDraw;
+
         private void OnStateChanged()
         {
             var text = HaulDeckActions.SpeedText();
             if (text == this._lastText) return;
+            // At most 4 redraws a second, so the deck stays quick to answer touches.
+            if ((DateTime.UtcNow - this._lastDraw).TotalMilliseconds < 250) return;
+            this._lastDraw = DateTime.UtcNow;
             this._lastText = text;
             this.ActionImageChanged();
         }

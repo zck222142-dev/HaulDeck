@@ -88,67 +88,91 @@ namespace Loupedeck.HaulDeckPlugin
         };
 
         // ---- touch handling shared by single keys and the layout page ----
+        //
+        // Loupedeck reports a touch as several events: TouchDown, then TouchUp, and on top of that
+        // its own guess (Tap / DoubleTap / LongPress) plus RunCommand. Not every touch gets every
+        // event (a quick second tap may only come as DoubleTap, a sliding finger may lose the
+        // TouchDown). So: act on whichever arrives first, and ignore the others for that same touch.
 
-        private static readonly Dictionary<String, DateTime> TouchedAt = new Dictionary<String, DateTime>();
-        private static readonly Dictionary<String, DateTime> CommandAt = new Dictionary<String, DateTime>();
+        private static readonly Dictionary<String, DateTime> TouchFiredAt = new Dictionary<String, DateTime>();   // a touch event acted
+        private static readonly Dictionary<String, DateTime> OpenTouch = new Dictionary<String, DateTime>();      // TouchDown acted, its Tap not seen yet
+        private static readonly Dictionary<String, DateTime> CommandAt = new Dictionary<String, DateTime>();      // RunCommand acted
         private static readonly HashSet<String> HeldByTouch = new HashSet<String>();
 
-        /// <summary>Finger down on a key: fire on/off controls now, start holding hold controls.</summary>
-        public static void TouchDown(String id)
+        private static Boolean Within(Dictionary<String, DateTime> d, String id, Double ms) =>
+            d.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < ms;
+
+        /// <summary>
+        /// One touch-screen event on a key. <paramref name="fire"/> does the key's job for a
+        /// tap (truck controls pass null and get press / hold handled here).
+        /// Returns true if the event was used.
+        /// </summary>
+        public static Boolean Touch(String id, String eventName, Action fire = null)
         {
-            lock (TouchedAt)
+            Boolean hold = fire == null && HoldActions.Contains(id);
+            lock (TouchFiredAt)
             {
-                TouchedAt[id] = DateTime.UtcNow;
-                if (HoldActions.Contains(id))
+                switch (eventName)
                 {
-                    if (HeldByTouch.Contains(id)) HaulDeckLink.Up(id);   // a lift got lost: clean up first
-                    HeldByTouch.Add(id);
-                    HaulDeckLink.Down(id);
-                }
-                else
-                {
-                    // Loupedeck may have already reported this same press as a tap a moment ago.
-                    if (CommandAt.TryGetValue(id, out var c) && (DateTime.UtcNow - c).TotalMilliseconds < 500) return;
-                    HaulDeckLink.Press(id);
+                    case "TouchDown":
+                        HaulDeckLink.Touch(id, "down");
+                        if (Within(CommandAt, id, 400)) return true;   // Loupedeck already ran it as a command
+                        TouchFiredAt[id] = DateTime.UtcNow;
+                        OpenTouch[id] = DateTime.UtcNow;
+                        if (hold)
+                        {
+                            if (HeldByTouch.Contains(id)) HaulDeckLink.Up(id);   // a lift got lost: clean up first
+                            HeldByTouch.Add(id);
+                            HaulDeckLink.Down(id);
+                        }
+                        else Fire(id, fire);
+                        return true;
+
+                    case "Tap":
+                    case "DoubleTap":
+                        HaulDeckLink.Touch(id, eventName == "Tap" ? "tap" : "double");
+                        if (Within(OpenTouch, id, 1000)) { OpenTouch.Remove(id); return true; }   // its TouchDown already acted
+                        if (Within(CommandAt, id, 400)) return true;
+                        // This touch never got a TouchDown: act now.
+                        TouchFiredAt[id] = DateTime.UtcNow;
+                        if (!(hold && HeldByTouch.Contains(id))) Fire(id, fire);
+                        return true;
+
+                    case "TouchUp":
+                    case "LongRelease":
+                        HaulDeckLink.Touch(id, "up");
+                        if (eventName == "LongRelease") OpenTouch.Remove(id);
+                        if (HeldByTouch.Remove(id)) HaulDeckLink.Up(id);
+                        return true;
+
+                    case "LongPress":
+                        OpenTouch.Remove(id);
+                        return true;
+
+                    default:
+                        return false;   // Move, Swipe…: leave to Loupedeck
                 }
             }
         }
 
-        /// <summary>Finger lifted (any kind of lift): release hold controls.</summary>
-        public static void TouchUp(String id)
+        private static void Fire(String id, Action fire)
         {
-            lock (TouchedAt)
-            {
-                TouchedAt[id] = DateTime.UtcNow;
-                if (HeldByTouch.Remove(id)) HaulDeckLink.Up(id);
-            }
-        }
-
-        /// <summary>Remember that a key was handled by touch (so RunCommand won't repeat it).</summary>
-        public static void MarkTouched(String id)
-        {
-            lock (TouchedAt) TouchedAt[id] = DateTime.UtcNow;
-        }
-
-        public static Boolean RecentlyTouched(String id)
-        {
-            lock (TouchedAt)
-                return TouchedAt.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1200;
+            if (fire != null) fire();
+            else HaulDeckLink.Press(id);
         }
 
         /// <summary>
         /// Called from RunCommand (physical buttons, or touches the SDK didn't report).
-        /// Skipped if the touch handler already acted on this key a moment ago.
+        /// Skipped if a touch event already acted on this key a moment ago.
         /// </summary>
-        public static void PressFromCommand(String id)
+        public static void PressFromCommand(String id, Action fire = null)
         {
-            lock (TouchedAt)
+            lock (TouchFiredAt)
             {
-                if (TouchedAt.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1200)
-                    return;   // already handled by the touch
+                if (Within(TouchFiredAt, id, 1500)) return;
                 CommandAt[id] = DateTime.UtcNow;
             }
-            HaulDeckLink.Press(id);
+            Fire(id, fire);
         }
 
         private static readonly BitmapColor OnColor = new BitmapColor(30, 140, 60);

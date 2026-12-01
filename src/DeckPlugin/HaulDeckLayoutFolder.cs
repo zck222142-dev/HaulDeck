@@ -15,6 +15,7 @@ namespace Loupedeck.HaulDeckPlugin
         private readonly Dictionary<String, Boolean> _drawn = new Dictionary<String, Boolean>();
         private Boolean _lastOnline;
         private String _lastSpeed = "";
+        private DateTime _lastSpeedDraw;
         private Timer _refreshTimer;
         private Int32 _refreshPending;
 
@@ -101,7 +102,7 @@ namespace Loupedeck.HaulDeckPlugin
         {
             if (IsPresetKey(actionParameter, out var preset))
             {
-                if (!HaulDeckActions.RecentlyTouched(actionParameter)) HaulDeckLink.RunPreset(preset.Id);
+                HaulDeckActions.PressFromCommand(actionParameter, () => HaulDeckLink.RunPreset(preset.Id));
                 return;
             }
             if (actionParameter.StartsWith(DialPressPrefix)) { HaulDeckLink.PressDial(actionParameter.Substring(DialPressPrefix.Length)); return; }
@@ -121,35 +122,29 @@ namespace Loupedeck.HaulDeckPlugin
             // Preset keys run the moment they're touched.
             if (IsPresetKey(actionParameter, out var preset))
             {
-                if (touchEvent.EventType == DeviceTouchEventType.TouchDown)
-                {
-                    HaulDeckActions.MarkTouched(actionParameter);
-                    HaulDeckLink.RunPreset(preset.Id);
-                }
-                return true;
+                var id = preset.Id;
+                return HaulDeckActions.Touch(actionParameter, touchEvent.EventType.ToString(), () => HaulDeckLink.RunPreset(id))
+                    || base.ProcessTouchEvent(actionParameter, touchEvent);
             }
 
             if (!HaulDeckActions.ById.ContainsKey(actionParameter))
                 return base.ProcessTouchEvent(actionParameter, touchEvent);
 
-            switch (touchEvent.EventType)
-            {
-                case DeviceTouchEventType.TouchDown:
-                    HaulDeckActions.TouchDown(actionParameter);
-                    break;
-                case DeviceTouchEventType.TouchUp:
-                case DeviceTouchEventType.LongRelease:
-                    HaulDeckActions.TouchUp(actionParameter);
-                    break;
-            }
-            return true;   // handled here, so Loupedeck's own tap detection can't double-fire or miss
+            return HaulDeckActions.Touch(actionParameter, touchEvent.EventType.ToString())
+                || base.ProcessTouchEvent(actionParameter, touchEvent);
         }
 #endif
 
         // ---------------- live updates ----------------
 
+        private String _lastLayoutKey = "";
+
         private void OnLayoutChanged()
         {
+            // Rebuilding the page drops touches that happen during it, so only do it on a real change.
+            var key = String.Join(",", HaulDeckLink.Layout) + "|" + String.Join(",", HaulDeckLink.LayoutDials);
+            if (key == this._lastLayoutKey) return;
+            this._lastLayoutKey = key;
             this._drawn.Clear();
             this.ButtonActionNamesChanged();
 #if HAULDECK_FOLDER_DIALS
@@ -183,9 +178,10 @@ namespace Loupedeck.HaulDeckPlugin
             }
 
             var speed = HaulDeckActions.SpeedText();
-            if (speed != this._lastSpeed)
+            if (speed != this._lastSpeed && (DateTime.UtcNow - this._lastSpeedDraw).TotalMilliseconds >= 250)
             {
                 this._lastSpeed = speed;
+                this._lastSpeedDraw = DateTime.UtcNow;
                 changed.Add(HaulDeckActions.SpeedGauge);
             }
 
