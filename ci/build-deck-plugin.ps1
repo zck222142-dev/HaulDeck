@@ -97,6 +97,12 @@ $csproj = Get-ChildItem $src -Filter *.csproj | Select-Object -First 1
 # Show how the template references PluginApi (one annotation, lines joined with %0A).
 $refLines = (Get-Content $csproj.FullName | Select-String -Pattern 'PluginApi|TargetFramework' | ForEach-Object { $_.Line.Trim() }) -join '%0A'
 Note "Template project: $($csproj.Name)%0A$refLines"
+# Loupedeck 6.x (what Razer Stream Controller owners run) loads plugins on .NET 8, so build
+# for .NET 8 when the template aims higher. If that can't build, fall back to the template's own.
+$origProj = Get-Content $csproj.FullName -Raw
+$net8 = $origProj -replace '<TargetFramework>net\d+\.\d+</TargetFramework>', '<TargetFramework>net8.0</TargetFramework>'
+$triedNet8 = $net8 -ne $origProj
+if ($triedNet8) { Set-Content $csproj.FullName $net8 -Encoding UTF8; Note "Building for .NET 8" }
 $built = $false
 for ($attempt = 0; $attempt -lt 8; $attempt++) {
     Copy-Sources
@@ -111,8 +117,17 @@ for ($attempt = 0; $attempt -lt 8; $attempt++) {
             if ($features.Remove($f)) { Note "Turning off $f for this Loupedeck version"; $dropped = $true }
         }
     }
-    if (-not $dropped) { break }
+    if (-not $dropped) {
+        if ($triedNet8) {
+            Note ".NET 8 build failed, using the template's own .NET version instead"
+            Set-Content $csproj.FullName $origProj -Encoding UTF8
+            $triedNet8 = $false
+            continue
+        }
+        break
+    }
 }
+Note ("Target: " + ((Select-String -Path $csproj.FullName -Pattern '<TargetFramework>[^<]+' | Select-Object -First 1).Matches[0].Value))
 if (-not $built) { Write-Host "::error title=Deck plugin::build failed"; exit 1 }
 Note ("Built with: " + ($features -join ", "))
 Set-Content -Path (Join-Path $OutDir "features.txt") -Value ($features -join ",")
