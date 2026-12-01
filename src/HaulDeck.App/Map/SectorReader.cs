@@ -83,7 +83,10 @@ namespace HaulDeck.Map
                 var type = U32(d, i);
                 if (type != TypeRoad && type != TypePrefab && type != TypeCity) continue;
                 var uid = U64(d, i + 4);
-                if (!referenced.Contains(uid) || !found.Add(uid)) continue;
+                // Accept it if a node here points at it, or if its bounding box looks real.
+                // (A road's end points can be stored in the neighbouring sector's file.)
+                if (!referenced.Contains(uid) && !BoxLooksReal(d, i + 12)) continue;
+                if (!found.Add(uid)) continue;
 
                 var flags = U32(d, i + ItemFlagsOffset);
                 switch (type)
@@ -106,12 +109,8 @@ namespace HaulDeck.Map
                 i += ItemHeaderSize - 1;   // skip past this item's header
             }
 
-            // Keep only the nodes of the roads, junctions and cities we kept (saves a lot of memory).
-            var kept = new HashSet<ulong>(result.Roads);
-            kept.UnionWith(result.Prefabs);
-            var cityNodes = new HashSet<ulong>();
-            foreach (var c in result.Cities) cityNodes.Add(c.Node);
-            result.Nodes.RemoveAll(n => !kept.Contains(n.Forward) && !kept.Contains(n.Backward) && !cityNodes.Contains(n.Uid));
+            // Keep nodes that point at something; which ones matter is decided once all sectors are read.
+            result.Nodes.RemoveAll(n => n.Forward == 0 && n.Backward == 0);
             result.Nodes.TrimExcess();
             return result;
         }
@@ -146,6 +145,20 @@ namespace HaulDeck.Map
                 if (best > 0) return true;   // a real node list; an empty one could be a coincidence
             }
             return best >= 0;
+        }
+
+        /// <summary>k-DOP bounding box: 5 minimums then 5 maximums, each minimum ≤ its maximum.</summary>
+        private static bool BoxLooksReal(byte[] d, int o)
+        {
+            bool any = false;
+            for (int k = 0; k < 5; k++)
+            {
+                float lo = F32(d, o + k * 4), hi = F32(d, o + 20 + k * 4);
+                if (float.IsNaN(lo) || float.IsNaN(hi) || float.IsInfinity(lo) || float.IsInfinity(hi)) return false;
+                if (Math.Abs(lo) > 1e7 || Math.Abs(hi) > 1e7 || lo > hi) return false;
+                if (lo != hi) any = true;
+            }
+            return any;
         }
 
         private static bool LooksLikeNodes(byte[] d, int start, int n)

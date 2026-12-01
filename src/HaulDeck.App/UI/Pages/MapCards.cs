@@ -41,7 +41,7 @@ namespace HaulDeck.UI.Pages
 
                 if (_building) status.Text = _progress;
                 else if (id == null) status.Text = "Not built yet. Building reads the map from your game files once (it takes a while and needs a few GB of free disk space for a moment).";
-                else if (current != null && id != current) status.Text = "The game files changed (an update or a new DLC). Build again to get the new roads.";
+                else if (current != null && id != current) status.Text = "The game files changed (an update or a new DLC) or HaulDeck has a better map reader. Build again to update the map.";
                 else status.Text = "Full map built. The deck PC gets it automatically.";
 
                 bar.Visibility = _building ? Visibility.Visible : Visibility.Collapsed;

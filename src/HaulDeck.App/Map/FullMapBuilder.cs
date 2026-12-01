@@ -23,7 +23,7 @@ namespace HaulDeck.Map
     /// </summary>
     public static class FullMapBuilder
     {
-        public const string BuilderVersion = "1";   // bump to rebuild everyone's map after reader fixes
+        public const string BuilderVersion = "2";   // bump to rebuild everyone's map after reader fixes
         private const string PackerUrl = "https://download.eurotrucksimulator2.com/scs_packer_1_55.zip";
 
         public sealed class Progress
@@ -202,7 +202,7 @@ namespace HaulDeck.Map
             }
 
             // City names: def/city/*.sii and def/city.sii
-            int names = 0;
+            int names = 0, oddFiles = 0;
             var defDir = Path.Combine(root, "def");
             if (Directory.Exists(defDir))
             {
@@ -211,6 +211,12 @@ namespace HaulDeck.Map
                 {
                     string text;
                     try { text = File.ReadAllText(file); } catch { continue; }
+                    if (!text.Contains("SiiNunit"))
+                    {
+                        // Not plain text (packed or scrambled): note what it starts with, for fixing later.
+                        if (oddFiles++ < 3) log?.Invoke($"  {Path.GetFileName(file)}: not plain text (starts with \"{new string(text.Take(4).Select(c => char.IsControl(c) ? '.' : c).ToArray())}\")");
+                        continue;
+                    }
                     foreach (Match m in CityUnit.Matches(text))
                     {
                         var n = CityName.Match(m.Groups["body"].Value);
@@ -225,19 +231,28 @@ namespace HaulDeck.Map
 
         private static FullMap Assemble(Dictionary<string, SectorData> sectors, Dictionary<string, string> cityNames, Action<string> log)
         {
+            var roads = sectors.Values.SelectMany(s => s.Roads).Distinct().ToList();
+            var prefabs = sectors.Values.SelectMany(s => s.Prefabs).Distinct().ToList();
+            var wanted = new HashSet<ulong>(roads);
+            wanted.UnionWith(prefabs);
+            var cityNodes = new HashSet<ulong>(sectors.Values.SelectMany(s => s.Cities).Select(c => c.Node));
+
+            // Nodes from every sector (a road's two ends can sit in different sectors).
             var nodes = new Dictionary<ulong, MapNode>();
             var forwardOf = new Dictionary<ulong, List<ulong>>();    // item -> nodes that have it in front
             var backwardOf = new Dictionary<ulong, List<ulong>>();   // item -> nodes that have it behind
             foreach (var s in sectors.Values)
+            {
                 foreach (var n in s.Nodes)
                 {
+                    bool f = wanted.Contains(n.Forward), b = wanted.Contains(n.Backward);
+                    if (!f && !b && !cityNodes.Contains(n.Uid)) continue;
                     nodes[n.Uid] = n;
-                    if (n.Forward != 0) Add(forwardOf, n.Forward, n.Uid);
-                    if (n.Backward != 0) Add(backwardOf, n.Backward, n.Uid);
+                    if (f) Add(forwardOf, n.Forward, n.Uid);
+                    if (b) Add(backwardOf, n.Backward, n.Uid);
                 }
-
-            var roads = sectors.Values.SelectMany(s => s.Roads).Distinct().ToList();
-            var prefabs = sectors.Values.SelectMany(s => s.Prefabs).Distinct().ToList();
+                s.Nodes = null;   // free memory as we go
+            }
             log?.Invoke($"Sectors: {sectors.Count}, nodes: {nodes.Count:N0}, roads: {roads.Count:N0}, junctions: {prefabs.Count:N0}");
 
             // Which way round are the rotation numbers stored? Try both on some roads and keep
