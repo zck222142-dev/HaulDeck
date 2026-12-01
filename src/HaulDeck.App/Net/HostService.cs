@@ -209,7 +209,8 @@ namespace HaulDeck.Net
                 using (doc)
                 {
                     if (type == "press") _game?.Send(line);    // same format the plugin expects
-                    // "ping" just keeps the connection alive
+                    // Answer pings so the deck PC hears from us even when the game is quiet or closed.
+                    else if (type == "ping") conn.Send("{\"type\":\"pong\"}");
                 }
             }
 

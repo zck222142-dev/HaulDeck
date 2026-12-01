@@ -35,9 +35,7 @@ namespace HaulDeck.Net
                     if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
                         nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
 
-                    var kind = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? "Wi-Fi"
-                        : nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet || nic.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ? "Wired"
-                        : "Other";
+                    var kind = Classify(nic);
 
                     foreach (var ua in nic.GetIPProperties().UnicastAddresses)
                     {
@@ -67,6 +65,26 @@ namespace HaulDeck.Net
 
             // Real Wi-Fi/wired first, virtual (VPN, Hyper-V, WSL, VirtualBox) last.
             return list.OrderBy(a => a.Kind == "Virtual" ? 2 : a.Kind == "Other" ? 1 : 0).ThenBy(a => a.Kind).ToList();
+        }
+
+        private static string Classify(NetworkInterface nic)
+        {
+            var text = (nic.Name + " " + nic.Description).ToLowerInvariant();
+            if (nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || text.Contains("wi-fi") || text.Contains("wifi") || text.Contains("wireless") || text.Contains("wlan"))
+                return "Wi-Fi";
+            switch (nic.NetworkInterfaceType)
+            {
+                case NetworkInterfaceType.Ethernet:
+                case NetworkInterfaceType.GigabitEthernet:
+                case NetworkInterfaceType.FastEthernetT:
+                case NetworkInterfaceType.FastEthernetFx:
+                case NetworkInterfaceType.Ethernet3Megabit:
+                    return "Wired";
+            }
+            // USB/Thunderbolt docks and some drivers report odd types but are still cable connections.
+            if (text.Contains("ethernet") || text.Contains("lan") || text.Contains("gbe") || text.Contains("realtek") || text.Contains("intel(r) i2"))
+                return "Wired";
+            return "Other";
         }
 
         private static bool LooksVirtual(NetworkInterface nic)

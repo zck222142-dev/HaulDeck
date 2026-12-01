@@ -129,7 +129,7 @@ namespace HaulDeck.Net
             {
                 while (!pingCts.IsCancellationRequested && !conn.IsClosed)
                 {
-                    try { await Task.Delay(5000, pingCts.Token).ConfigureAwait(false); } catch { return; }
+                    try { await Task.Delay(3000, pingCts.Token).ConfigureAwait(false); } catch { return; }
                     conn.Send("{\"type\":\"ping\"}");
                 }
             });
@@ -139,7 +139,7 @@ namespace HaulDeck.Net
                 while (!ct.IsCancellationRequested)
                 {
                     // While waiting for the user to type a code there is no traffic, so allow a long wait.
-                    var timeout = State == LinkState.NeedsPairingCode ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(10);
+                    var timeout = State == LinkState.NeedsPairingCode ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(12);
                     var line = await conn.ReadLineAsync(timeout, ct).ConfigureAwait(false);
                     if (line == null) return true;
 
