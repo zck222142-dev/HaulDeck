@@ -33,13 +33,38 @@ namespace HaulDeck.Services
         private static string ToolPath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools", "logiplugintool.exe");
 
+        /// <summary>
+        /// Finds dotnet.exe even if it was installed after HaulDeck started (a running program
+        /// keeps the old PATH), by checking the standard install folder and re-reading PATH.
+        /// </summary>
+        private static string Dotnet
+        {
+            get
+            {
+                var standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
+                if (File.Exists(standard)) return standard;
+                var path = (Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) ?? "") + ";" +
+                           (Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "");
+                foreach (var dir in path.Split(';'))
+                {
+                    try
+                    {
+                        var candidate = Path.Combine(dir.Trim(), "dotnet.exe");
+                        if (dir.Trim().Length > 0 && File.Exists(candidate)) return candidate;
+                    }
+                    catch { }
+                }
+                return "dotnet";
+            }
+        }
+
         public static async Task<Result> BuildAndInstallAsync(Action<string> log)
         {
             try
             {
                 // 1. .NET SDK
                 log("Checking for the .NET SDK…");
-                var sdks = await RunAsync("dotnet", "--list-sdks", null, _ => { });
+                var sdks = await RunAsync(Dotnet, "--list-sdks", null, _ => { });
                 var hasSdk = sdks.ExitCode == 0 && Regex.IsMatch(sdks.Output, @"^(8|9|1\d)\.", RegexOptions.Multiline);
                 if (!hasSdk)
                 {
@@ -59,7 +84,7 @@ namespace HaulDeck.Services
 
                 // 3. Logitech's plugin tool
                 log("Installing/updating Logitech's plugin tool (LogiPluginTool)…");
-                var tool = await RunAsync("dotnet", "tool update --global LogiPluginTool", null, log);
+                var tool = await RunAsync(Dotnet, "tool update --global LogiPluginTool", null, log);
                 if (tool.ExitCode != 0 && !File.Exists(ToolPath))
                 {
                     log("Couldn't install LogiPluginTool.");
@@ -96,13 +121,13 @@ namespace HaulDeck.Services
                 // 8. Build: first with press-and-hold, then without if the SDK doesn't have touch events.
                 CopySource(sourceDir, ours, withHold: true);
                 log("Building the deck plugin (with press-and-hold)…");
-                var build = await RunAsync("dotnet", "build", project, log);
+                var build = await RunAsync(Dotnet, "build", project, log);
                 var result = Result.Ok;
                 if (build.ExitCode != 0)
                 {
                     log("Retrying without press-and-hold…");
                     CopySource(sourceDir, ours, withHold: false);
-                    build = await RunAsync("dotnet", "build", project, log);
+                    build = await RunAsync(Dotnet, "build", project, log);
                     if (build.ExitCode != 0)
                     {
                         log("The build failed. Copy this log and send it to the HaulDeck developer.");
@@ -201,6 +226,10 @@ namespace HaulDeck.Services
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            var freshPath = (Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) ?? "") + ";" +
+                            (Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "") + ";" +
+                            Path.GetDirectoryName(ToolPath);
+            psi.Environment["PATH"] = freshPath;
             psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             psi.Environment["DOTNET_NOLOGO"] = "1";
 
