@@ -217,6 +217,7 @@ namespace HaulDeck.Net
                                 GameConnected = true;
                                 _lastStateLine = line;
                                 LastState = TruckState.Parse(line) ?? LastState;
+                                if (LastState != null) HaulDeck.Map.MapStore.For(LastState.Game).Feed(LastState);
                                 Services.KeepAwake.Driving = LastState?.SdkActive == true;
                                 Raise();
                                 BroadcastToDecks(line);

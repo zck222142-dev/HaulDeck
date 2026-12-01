@@ -38,12 +38,14 @@
 #include "common/scssdk_telemetry_common_channels.h"
 #include "common/scssdk_telemetry_truck_common_channels.h"
 #include "common/scssdk_telemetry_trailer_common_channels.h"
+#include "common/scssdk_telemetry_common_configs.h"
+#include "common/scssdk_telemetry_common_gameplay_events.h"
 
 #pragma comment(lib, "Ws2_32.lib")
 
 namespace {
 
-constexpr const char* kPluginVersion = "0.3.1";
+constexpr const char* kPluginVersion = "0.4.0";
 constexpr int kMaxHoldMs = 15000;     // safety cap for press-and-hold
 constexpr int kMinPressMs = 60;       // a press is always visible to the game for at least this long
 constexpr unsigned short kBridgePort = 47801;
@@ -134,6 +136,15 @@ struct TruckState {
     bool diffLock = false, liftAxle = false, trailerLiftAxle = false;
     bool trailerConnected = false;
     float fuel = 0, fuelRange = 0;
+    // Map
+    double x = 0, z = 0;          // world position (x east, z south), metres
+    float heading = 0;            // 0..1, 0 = north, counter-clockwise
+    float navDistance = 0;        // metres left on the GPS route
+    float navTime = 0;            // seconds left on the GPS route
+    float speedLimit = 0;         // m/s, 0 = none
+    bool hasJob = false;
+    std::string jobFrom, jobTo, jobFromCompany, jobToCompany, cargo;
+    int jobsDone = 0;             // counts deliveries, so the map can name the city you delivered to
 };
 
 std::mutex g_stateLock;
@@ -167,6 +178,54 @@ SCSAPI_VOID StoreBool(const scs_string_t, const scs_u32_t, const scs_value_t* co
 SCSAPI_VOID StoreFloat(const scs_string_t, const scs_u32_t, const scs_value_t* const value, const scs_context_t context) {
     std::lock_guard<std::mutex> lock(g_stateLock);
     *static_cast<float*>(context) = value ? value->value_float.value : 0.0f;
+}
+
+SCSAPI_VOID StorePlacement(const scs_string_t, const scs_u32_t, const scs_value_t* const value, const scs_context_t) {
+    if (!value) return;
+    std::lock_guard<std::mutex> lock(g_stateLock);
+    g_state.x = value->value_dplacement.position.x;
+    g_state.z = value->value_dplacement.position.z;
+    g_state.heading = value->value_dplacement.orientation.heading;
+}
+
+std::string ValueString(const scs_value_t& v) {
+    return (v.type == SCS_VALUE_TYPE_string && v.value_string.value) ? v.value_string.value : "";
+}
+
+SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const event_info, const scs_context_t) {
+    const auto* info = static_cast<const scs_telemetry_configuration_t*>(event_info);
+    if (!info || !info->id || std::strcmp(info->id, SCS_TELEMETRY_CONFIG_job) != 0) return;
+    std::string from, to, fromCo, toCo, cargo, fromName, toName, fromCoName, toCoName;
+    for (const scs_named_value_t* a = info->attributes; a && a->name; ++a) {
+        if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) from = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) to = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company) == 0) fromCo = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company) == 0) toCo = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo) == 0) cargo = ValueString(a->value);
+        // Readable names (SDK 1.14+) win over the ids above.
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city_name) == 0) fromName = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city_name) == 0) toName = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company_name) == 0) fromCoName = ValueString(a->value);
+        else if (std::strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company_name) == 0) toCoName = ValueString(a->value);
+    }
+    if (!fromName.empty()) from = fromName;
+    if (!toName.empty()) to = toName;
+    if (!fromCoName.empty()) fromCo = fromCoName;
+    if (!toCoName.empty()) toCo = toCoName;
+    std::lock_guard<std::mutex> lock(g_stateLock);
+    g_state.hasJob = !to.empty();
+    g_state.jobFrom = from; g_state.jobTo = to;
+    g_state.jobFromCompany = fromCo; g_state.jobToCompany = toCo;
+    g_state.cargo = cargo;
+}
+
+SCSAPI_VOID OnGameplay(const scs_event_t, const void* const event_info, const scs_context_t) {
+    const auto* info = static_cast<const scs_telemetry_gameplay_event_t*>(event_info);
+    if (!info || !info->id) return;
+    if (std::strcmp(info->id, SCS_TELEMETRY_GAMEPLAY_EVENT_job_delivered) == 0) {
+        std::lock_guard<std::mutex> lock(g_stateLock);
+        g_state.jobsDone++;
+    }
 }
 
 SCSAPI_VOID OnPauseEvent(const scs_event_t event, const void* const, const scs_context_t) {
@@ -262,6 +321,17 @@ SCSAPI_VOID OnInputActive(const scs_u8_t active, const scs_context_t) {
 // --------------------------------------------------------------------------
 // Bridge (own thread)
 // --------------------------------------------------------------------------
+// Escape a game string (city / company / cargo names) for JSON.
+std::string Js(const std::string& in) {
+    std::string out;
+    for (unsigned char c : in) {
+        if (c == '"' || c == '\\') { out += '\\'; out += static_cast<char>(c); }
+        else if (c < 0x20) out += ' ';
+        else out += static_cast<char>(c);
+    }
+    return out;
+}
+
 std::string StateJson() {
     TruckState s;
     std::string gameId;
@@ -271,7 +341,7 @@ std::string StateJson() {
         gameId = g_gameId;
     }
     auto b = [](bool v) { return v ? "true" : "false"; };
-    char buf[1024];
+    char buf[1400];
     std::snprintf(buf, sizeof(buf),
         "{\"type\":\"state\",\"game\":\"%s\",\"sdkActive\":%s,\"paused\":%s,"
         "\"speed\":%.2f,\"cruise\":%.2f,"
@@ -279,15 +349,26 @@ std::string StateJson() {
         "\"lightParking\":%s,\"lowBeam\":%s,\"highBeam\":%s,\"beacon\":%s,"
         "\"blinkerLeft\":%s,\"blinkerRight\":%s,\"hazards\":%s,"
         "\"diffLock\":%s,\"liftAxle\":%s,\"trailerLiftAxle\":%s,\"trailerConnected\":%s,"
-        "\"fuel\":%.1f,\"fuelRange\":%.0f}",
+        "\"fuel\":%.1f,\"fuelRange\":%.0f,"
+        "\"x\":%.1f,\"z\":%.1f,\"heading\":%.4f,"
+        "\"navDistance\":%.0f,\"navTime\":%.0f,\"speedLimit\":%.2f,\"jobsDone\":%d",
         gameId.c_str(), b(s.sdkActive), b(s.paused),
         s.speed, s.cruise,
         b(s.parkingBrake), b(s.engine), b(s.electric), b(s.wipers),
         b(s.lightParking), b(s.lowBeam), b(s.highBeam), b(s.beacon),
         b(s.blinkerLeft), b(s.blinkerRight), b(s.hazards),
         b(s.diffLock), b(s.liftAxle), b(s.trailerLiftAxle), b(s.trailerConnected),
-        s.fuel, s.fuelRange);
-    return buf;
+        s.fuel, s.fuelRange,
+        s.x, s.z, s.heading,
+        s.navDistance, s.navTime, s.speedLimit, s.jobsDone);
+    std::string json = buf;
+    if (s.hasJob) {
+        json += ",\"job\":{\"from\":\"" + Js(s.jobFrom) + "\",\"to\":\"" + Js(s.jobTo) +
+                "\",\"fromCompany\":\"" + Js(s.jobFromCompany) + "\",\"toCompany\":\"" + Js(s.jobToCompany) +
+                "\",\"cargo\":\"" + Js(s.cargo) + "\"}";
+    }
+    json += "}";
+    return json;
 }
 
 std::string HelloJson() {
@@ -486,6 +567,9 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
 
     p->register_for_event(SCS_TELEMETRY_EVENT_paused, OnPauseEvent, nullptr);
     p->register_for_event(SCS_TELEMETRY_EVENT_started, OnPauseEvent, nullptr);
+    p->register_for_event(SCS_TELEMETRY_EVENT_configuration, OnConfiguration, nullptr);
+    if (version >= SCS_TELEMETRY_VERSION_1_01)
+        p->register_for_event(SCS_TELEMETRY_EVENT_gameplay, OnGameplay, nullptr);
 
     auto regFloat = [&](const char* ch, float* field) {
         p->register_for_channel(ch, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none, StoreFloat, field);
@@ -514,6 +598,13 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
     regBool(SCS_TELEMETRY_TRUCK_CHANNEL_lift_axle, &g_state.liftAxle);
     regBool(SCS_TELEMETRY_TRUCK_CHANNEL_trailer_lift_axle, &g_state.trailerLiftAxle);
     regBool("trailer.0.connected", &g_state.trailerConnected);   // first trailer (SDK 1.14+ naming)
+
+    // Map: where the truck is, and the GPS route
+    p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_U32_NIL, SCS_VALUE_TYPE_dplacement,
+                            SCS_TELEMETRY_CHANNEL_FLAG_none, StorePlacement, nullptr);
+    regFloat(SCS_TELEMETRY_TRUCK_CHANNEL_navigation_distance, &g_state.navDistance);
+    regFloat(SCS_TELEMETRY_TRUCK_CHANNEL_navigation_time, &g_state.navTime);
+    regFloat(SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, &g_state.speedLimit);
 
     {
         std::lock_guard<std::mutex> lock(g_stateLock);

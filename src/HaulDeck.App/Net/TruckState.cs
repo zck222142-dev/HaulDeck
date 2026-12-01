@@ -28,6 +28,16 @@ namespace HaulDeck.Net
         public float Fuel { get; set; }
         public float FuelRange { get; set; }
 
+        // Map (game plugin 0.4.0+)
+        public double X { get; set; }            // metres, east
+        public double Z { get; set; }            // metres, south
+        public float Heading { get; set; }       // 0..1, 0 = north, counter-clockwise
+        public float NavDistance { get; set; }   // metres left on the GPS route
+        public float NavTime { get; set; }       // seconds left on the GPS route
+        public float SpeedLimit { get; set; }    // m/s, 0 = none
+        public int JobsDone { get; set; }
+        public JobInfo Job { get; set; }
+
         public float SpeedMph => System.Math.Abs(Speed) * 2.23694f;
         public float SpeedKph => System.Math.Abs(Speed) * 3.6f;
 
@@ -38,5 +48,14 @@ namespace HaulDeck.Net
             try { return JsonSerializer.Deserialize<TruckState>(json, Opts); }
             catch { return null; }
         }
+    }
+
+    public sealed class JobInfo
+    {
+        public string From { get; set; } = "";
+        public string To { get; set; } = "";
+        public string FromCompany { get; set; } = "";
+        public string ToCompany { get; set; } = "";
+        public string Cargo { get; set; } = "";
     }
 }

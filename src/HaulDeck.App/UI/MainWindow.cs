@@ -85,6 +85,7 @@ namespace HaulDeck
             Closed += (_, __) =>
             {
                 _map?.Close();
+                HaulDeck.Map.MapStore.SaveAll();
                 Host?.Dispose();
                 Client?.Dispose();
             };
@@ -143,23 +144,18 @@ namespace HaulDeck
             Client.Start();
         }
 
-        // ================= map mirror (deck PC) =================
+        // ================= live map (deck PC) =================
 
-        private MapWindow _map;
+        private HaulDeck.Map.LiveMapWindow _map;
         public bool MapOpen => _map != null;
 
         public void OpenMap()
         {
             if (_map != null) { _map.Activate(); return; }
             var s = Settings.Current;
-            if (string.IsNullOrEmpty(s.PairedHostAddress))
-            {
-                MessageBox.Show(this, "Connect to the game PC first.", "HaulDeck");
-                return;
-            }
             var monitors = Services.Monitors.List();
             var monitor = monitors.FirstOrDefault(m => m.Name == s.MapMonitor) ?? monitors.LastOrDefault();
-            _map = new MapWindow(s.PairedHostAddress, monitor);
+            _map = new HaulDeck.Map.LiveMapWindow(() => Client?.LastState, monitor);
             _map.Closed += (_, __) => _map = null;
             _map.Show();
         }

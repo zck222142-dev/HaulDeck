@@ -5,47 +5,9 @@ using HaulDeck.Services;
 
 namespace HaulDeck.UI.Pages
 {
-    /// <summary>Map mirror sections for both dashboards.</summary>
+    /// <summary>Live map section on the deck PC dashboard.</summary>
     internal static class MapCards
     {
-        // ---------------- game PC ----------------
-
-        public static UIElement Host(MainWindow main)
-        {
-            var s = Settings.Current;
-            var area = Ui.Body("", Ui.Text);
-
-            void ShowArea() => area.Text = s.MapWidth > 10
-                ? $"Map area: {s.MapWidth}×{s.MapHeight} at ({s.MapX}, {s.MapY})"
-                : "Map area: not chosen yet";
-            ShowArea();
-
-            var fps = new ComboBox { Width = 120, FontSize = 14, Padding = new Thickness(8, 6, 8, 6) };
-            foreach (var f in new[] { 5, 10, 12, 15, 20, 30 }) fps.Items.Add(new ComboBoxItem { Content = $"{f} fps", Tag = f });
-            fps.SelectedItem = fps.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == s.MapFps) ?? fps.Items[2];
-            fps.SelectionChanged += (_, __) => { if (fps.SelectedItem is ComboBoxItem i) { s.MapFps = (int)i.Tag; s.Save(); } };
-
-            return Ui.Stack(
-                Ui.Heading("Map mirror"),
-                Ui.Card(Ui.Stack(
-                    Ui.Body("Shows the in-game GPS live on a screen of the deck PC. Choose the area once: start a drive, open the GPS view you want, then press the button and drag a box around it.", Ui.Text),
-                    Ui.Body("Tip: set the game to Borderless (or Windowed) fullscreen. Exclusive fullscreen can show up black."),
-                    area,
-                    Ui.Row(
-                        Ui.Primary("Choose map area", () =>
-                        {
-                            var oldState = main.WindowState;
-                            main.WindowState = WindowState.Minimized;   // get HaulDeck out of the way of the GPS
-                            var picker = new MapAreaPicker();
-                            picker.ShowDialog();
-                            main.WindowState = oldState;
-                            main.Activate();
-                            ShowArea();
-                        }),
-                        new TextBlock { Text = "Smoothness:", Foreground = Ui.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 6, 0) },
-                        fps))));
-        }
-
         // ---------------- deck PC ----------------
 
         public static UIElement Client(MainWindow main)
@@ -62,13 +24,20 @@ namespace HaulDeck.UI.Pages
             auto.Click += (_, __) => { s.MapAutoOpen = auto.IsChecked == true; s.Save(); };
 
             return Ui.Stack(
-                Ui.Heading("Map mirror"),
+                Ui.Heading("Live map"),
                 Ui.Card(Ui.Stack(
-                    Ui.Body("Shows the game PC's in-game GPS full screen on one of this PC's screens. Choose the map area on the game PC first. Double-click the map or press Esc to close it.", Ui.Text),
+                    Ui.Body("A map on this PC that follows your truck. It learns as you drive: every road you drive gets drawn and saved, and cities appear as you pick up and deliver jobs. Drag to move, scroll or pinch to zoom.", Ui.Text),
                     Ui.Row(combo,
                         Ui.Primary("Open map", () => main.OpenMap()),
                         Ui.Secondary("Close map", () => main.CloseMap())),
-                    auto)));
+                    auto,
+                    Ui.Row(Ui.Secondary("Start the map over…", () =>
+                    {
+                        var game = main.Client?.LastState?.Game;
+                        if (string.IsNullOrEmpty(game)) { MessageBox.Show(main, "Start the game first, so HaulDeck knows which game's map to clear.", "HaulDeck"); return; }
+                        if (MessageBox.Show(main, "Forget every road and city learned for this game?", "HaulDeck", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                            HaulDeck.Map.MapStore.For(game).Clear();
+                    })))));
         }
     }
 }

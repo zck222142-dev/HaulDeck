@@ -30,7 +30,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 ## Optional extras
 
-* **Map on a second screen:** the game PC sends a picture of the in-game GPS, and the deck PC shows it full screen on the screen you pick. On the game PC, press **Choose map area** and drag a box around the GPS. Works best with the game in borderless or windowed fullscreen.
+* **Live map:** a map window on the deck PC that follows your truck. It learns as you drive: the game only reports where the truck is, so HaulDeck draws and saves every road you drive, and adds cities as you pick up and deliver jobs. It also shows your speed, the speed limit, your job and the GPS distance left. No map data from anyone else is used.
 * **Deck PC sound and media keys:** play/pause, next and previous, PC volume, and a volume dial for one app you choose on the deck PC (any app that plays sound, such as your browser or a music player).
 
 ## Install (once released)
@@ -52,7 +52,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] Preset editor: keys and dials, repeat on/off, conditions, starter templates
 - [x] Deck plugin ready-made with each release (no SDK needed on the deck PC)
 - [x] Extras: media keys, PC volume and a per-app volume dial on the deck PC
-- [x] Map on a second screen
+- [x] Live map that learns the roads as you drive
 - [x] Elgato Stream Deck plugin (preview)
 
 ## Releasing a new version
