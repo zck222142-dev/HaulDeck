@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -83,6 +84,7 @@ namespace HaulDeck
             };
             Closed += (_, __) =>
             {
+                _map?.Close();
                 Host?.Dispose();
                 Client?.Dispose();
             };
@@ -140,6 +142,29 @@ namespace HaulDeck
             Client = new ClientService();
             Client.Start();
         }
+
+        // ================= map mirror (deck PC) =================
+
+        private MapWindow _map;
+        public bool MapOpen => _map != null;
+
+        public void OpenMap()
+        {
+            if (_map != null) { _map.Activate(); return; }
+            var s = Settings.Current;
+            if (string.IsNullOrEmpty(s.PairedHostAddress))
+            {
+                MessageBox.Show(this, "Connect to the game PC first.", "HaulDeck");
+                return;
+            }
+            var monitors = Services.Monitors.List();
+            var monitor = monitors.FirstOrDefault(m => m.Name == s.MapMonitor) ?? monitors.LastOrDefault();
+            _map = new MapWindow(s.PairedHostAddress, monitor);
+            _map.Closed += (_, __) => _map = null;
+            _map.Show();
+        }
+
+        public void CloseMap() => _map?.Close();
 
         /// <summary>Restarts the host/client after the network connection choice changes.</summary>
         public void RestartNetworking()

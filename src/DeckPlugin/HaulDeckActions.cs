@@ -61,6 +61,17 @@ namespace Loupedeck.HaulDeckPlugin
             new HaulDeckAction("trailer_lift_axle", "Trl Lift Axle", "HaulDeck - Trailer", s => s.TrailerLiftAxle),
             new HaulDeckAction("trailer_susp_up",   "Trl Susp ▲",    "HaulDeck - Trailer"),
             new HaulDeckAction("trailer_susp_down", "Trl Susp ▼",    "HaulDeck - Trailer"),
+
+            // Deck PC controls (handled by the HaulDeck app on this PC)
+            new HaulDeckAction("pc_play_pause",     "Play/Pause",    "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_prev",           "⏮ Prev",        "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_next",           "Next ⏭",        "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_app_vol_up",     "App Vol +",     "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_app_vol_down",   "App Vol −",     "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_app_mute",       "App Mute",      "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_sys_vol_up",     "PC Vol +",      "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_sys_vol_down",   "PC Vol −",      "HaulDeck - Music & PC"),
+            new HaulDeckAction("pc_sys_mute",       "PC Mute",       "HaulDeck - Music & PC"),
         };
 
         public static readonly Dictionary<String, HaulDeckAction> ById = All.ToDictionary(a => a.Id);
@@ -155,7 +166,7 @@ namespace Loupedeck.HaulDeckPlugin
         public static BitmapImage DrawAction(String id, PluginImageSize size)
         {
             if (!ById.TryGetValue(id, out var action)) return null;
-            var online = HaulDeckLink.GameRunning;
+            var online = HaulDeckLink.GameRunning || (id.StartsWith("pc_") && HaulDeckLink.AppConnected);
             var on = IsOn(id);
             using (var b = new BitmapBuilder(size))
             {
@@ -183,6 +194,18 @@ namespace Loupedeck.HaulDeckPlugin
                 b.DrawText((preset.Repeat ? (preset.Running ? "■ " : "▶ ") : "★ ") + preset.Name);
                 return b.ToImage();
             }
+        }
+
+        /// <summary>Label for a built-in PC dial, e.g. "Brave 45%".</summary>
+        public static String PcDialText(String id)
+        {
+            if (id == "pc:sys_volume") return "PC volume";
+            if (id == "pc:app_volume")
+            {
+                var name = String.IsNullOrEmpty(HaulDeckLink.PcAppName) ? "App" : HaulDeckLink.PcAppName;
+                return HaulDeckLink.PcAppVolume >= 0 ? $"{name} {HaulDeckLink.PcAppVolume}%" : $"{name} volume";
+            }
+            return null;
         }
 
         public static String SpeedText()

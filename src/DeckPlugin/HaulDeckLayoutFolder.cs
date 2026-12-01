@@ -26,6 +26,12 @@ namespace Loupedeck.HaulDeckPlugin
             HaulDeckLink.StateChanged += this.OnStateChanged;
             HaulDeckLink.LayoutChanged += this.OnLayoutChanged;
             HaulDeckLink.PresetsChanged += this.OnPresetsChanged;
+#if HAULDECK_FOLDER_DIALS
+            HaulDeckLink.PcChanged += () =>
+            {
+                try { this.AdjustmentValueChanged("pc:app_volume"); } catch { }
+            };
+#endif
             HaulDeckLink.EnsureStarted();
         }
 
@@ -55,15 +61,18 @@ namespace Loupedeck.HaulDeckPlugin
 
 #if HAULDECK_FOLDER_DIALS
         /// <summary>Dial presets go on the deck's dials.</summary>
+        private static Boolean DialExists(String id) => id.StartsWith("pc:") || HaulDeckLink.FindPreset(id) != null;
+
         public override IEnumerable<String> GetEncoderRotateActionNames(DeviceType deviceType) =>
-            HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateAdjustmentName(id)).ToArray();
+            HaulDeckLink.LayoutDials.Where(DialExists).Select(id => this.CreateAdjustmentName(id)).ToArray();
 
         public override IEnumerable<String> GetEncoderPressActionNames(DeviceType deviceType) =>
-            HaulDeckLink.LayoutDials.Where(id => HaulDeckLink.FindPreset(id) != null).Select(id => this.CreateCommandName(DialPressPrefix + id)).ToArray();
+            HaulDeckLink.LayoutDials.Where(DialExists).Select(id => this.CreateCommandName(DialPressPrefix + id)).ToArray();
 
         public override void ApplyAdjustment(String actionParameter, Int32 diff) => HaulDeckLink.TurnDial(actionParameter, diff);
 
-        public override String GetAdjustmentValue(String actionParameter) => HaulDeckLink.FindPreset(actionParameter)?.Name;
+        public override String GetAdjustmentValue(String actionParameter) =>
+            HaulDeckActions.PcDialText(actionParameter) ?? HaulDeckLink.FindPreset(actionParameter)?.Name;
 #endif
 
         public override String GetButtonDisplayName(PluginImageSize imageSize) => "HaulDeck";
@@ -72,7 +81,11 @@ namespace Loupedeck.HaulDeckPlugin
         {
             if (actionParameter == HaulDeckActions.SpeedGauge) return HaulDeckActions.SpeedText();
             if (IsPresetKey(actionParameter, out var preset)) return preset.Name;
-            if (actionParameter.StartsWith(DialPressPrefix)) return HaulDeckLink.FindPreset(actionParameter.Substring(DialPressPrefix.Length))?.Name;
+            if (actionParameter.StartsWith(DialPressPrefix))
+            {
+                var dialId = actionParameter.Substring(DialPressPrefix.Length);
+                return HaulDeckActions.PcDialText(dialId) ?? HaulDeckLink.FindPreset(dialId)?.Name;
+            }
             return HaulDeckActions.ById.TryGetValue(actionParameter, out var a) ? a.Label : null;
         }
 

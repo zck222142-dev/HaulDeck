@@ -74,6 +74,7 @@ namespace HaulDeck.UI.Pages
                     _pluginActions)),
                 _codeCard,
                 Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
+                MapCards.Host(main),
                 NetworkParts.ConnectionPicker(main, isHost: true),
                 NetworkParts.FirewallHelper(main),
                 DashboardParts.GeneralSettings(main, () => main.Host?.ForgetClients(), "Forget paired decks"));
@@ -151,6 +152,7 @@ namespace HaulDeck.UI.Pages
         private readonly Ellipse _linkDot, _gameDot, _deckDot;
         private readonly WrapPanel _pad = new WrapPanel();
         private readonly TextBlock _speed = new TextBlock { FontSize = 40, FontWeight = FontWeights.Bold, Foreground = Ui.Amber };
+        private bool _mapAutoOpened;
         private readonly TextBlock _recent = new TextBlock { FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12, Foreground = Ui.Muted };
 
         public ClientDashboardPage(MainWindow main) : base(main)
@@ -178,6 +180,8 @@ namespace HaulDeck.UI.Pages
                 Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
                        Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))),
                 DeckPluginCard.Create(main),
+                ExtrasCard.Create(main),
+                MapCards.Client(main),
                 NetworkParts.ConnectionPicker(main, isHost: false),
                 DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
         }
@@ -259,6 +263,12 @@ namespace HaulDeck.UI.Pages
 
             _linkDot.Fill = c.State == LinkState.Connected ? Ui.Green : c.State == LinkState.Failed ? Ui.Red : Ui.Amber;
             _linkText.Text = c.State == LinkState.Connected ? $"Connected to {c.HostName}" : (string.IsNullOrEmpty(c.StatusText) ? "Not connected" : c.StatusText);
+
+            if (Settings.Current.MapAutoOpen && c.State == LinkState.Connected && !Main.MapOpen && !_mapAutoOpened)
+            {
+                _mapAutoOpened = true;   // once per dashboard visit, so closing it sticks
+                Main.OpenMap();
+            }
 
             var gameUp = c.State == LinkState.Connected && c.GameConnected && c.LastState?.SdkActive == true;
             _gameDot.Fill = gameUp ? Ui.Green : Ui.Muted;

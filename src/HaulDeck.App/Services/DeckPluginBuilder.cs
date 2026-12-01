@@ -59,6 +59,72 @@ namespace HaulDeck.Services
             }
         }
 
+        /// <summary>
+        /// The easy way: download the deck plugin GitHub built for this HaulDeck version and
+        /// install it. No .NET SDK needed. Returns Failed if the release has no deck plugin.
+        /// </summary>
+        public static async Task<Result> DownloadAndInstallAsync(Action<string> log)
+        {
+            try
+            {
+                var deckSoftware = DeckDetector.Detect().Where(d => d.BrandId == "loupedeck" || d.BrandId == "logitech").ToList();
+                if (deckSoftware.Count == 0)
+                {
+                    log("The Loupedeck software isn't installed on this PC. Install it from loupedeck.com, then try again.");
+                    return Result.NeedsLoupedeck;
+                }
+
+                var v = AppInfo.Version;
+                var dev = v.Major == 0 && v.Minor == 0 && v.Build == 0;
+                var url = dev
+                    ? $"https://github.com/{AppInfo.RepoOwner}/{AppInfo.RepoName}/releases/latest/download/{PluginName}.lplug4"
+                    : $"https://github.com/{AppInfo.RepoOwner}/{AppInfo.RepoName}/releases/download/v{v.ToString(3)}/{PluginName}.lplug4";
+                log("Downloading the deck plugin for " + (dev ? "the latest release" : "v" + v.ToString(3)) + "…");
+
+                Directory.CreateDirectory(WorkRoot);
+                CleanOldBuilds();
+                var work = Path.Combine(WorkRoot, $"build-{DateTime.Now:yyyyMMdd-HHmmss}");
+                Directory.CreateDirectory(work);
+                var file = Path.Combine(work, PluginName + ".lplug4");
+
+                using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) })
+                {
+                    http.DefaultRequestHeaders.UserAgent.ParseAdd("HaulDeck/" + v.ToString(3));
+                    using var resp = await http.GetAsync(url);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        log($"This release doesn't include a ready-made deck plugin ({(int)resp.StatusCode}).");
+                        return Result.Failed;
+                    }
+                    await File.WriteAllBytesAsync(file, await resp.Content.ReadAsByteArrayAsync());
+                }
+
+                var package = Path.Combine(work, "package");
+                ZipFile.ExtractToDirectory(file, package);
+                if (!File.Exists(Path.Combine(package, "metadata", "LoupedeckPackage.yaml")))
+                {
+                    log("The downloaded deck plugin looks incomplete.");
+                    return Result.Failed;
+                }
+
+                log("Installing…");
+                if (!InstallFromFolder(package, work, log)) return Result.Failed;
+
+                try { Process.Start(new ProcessStartInfo($"loupedeck://plugin/{PluginName}/reload") { UseShellExecute = true }); } catch { }
+                var s = Settings.Current;
+                s.DeckPluginVersion = v.ToString(3);
+                s.Save();
+                log("Done! Drag \"HaulDeck Layout\" onto a key in the Loupedeck app.");
+                return Result.Ok;
+            }
+            catch (Exception ex)
+            {
+                log("Error: " + ex.Message);
+                Log.Write("Deck plugin download: " + ex);
+                return Result.Failed;
+            }
+        }
+
         public static async Task<Result> BuildAndInstallAsync(Action<string> log)
         {
             try
@@ -255,52 +321,70 @@ namespace HaulDeck.Services
                 }
                 catch (Exception ex) { log("  (couldn't create the installer file: " + ex.Message + ")"); }
 
-                var dest = Path.Combine(PluginsDir, PluginName);
-                // Staging/backup live in the build folder (same drive), not in Loupedeck's Plugins
-                // folder, so Loupedeck never sees a half-copied plugin.
-                var staging = Path.Combine(work, "staged-plugin");
-                var backup = Path.Combine(work, "previous-plugin");
+                return InstallFromFolder(target, work, log);
+            }
+            catch (Exception ex)
+            {
+                log("  install failed: " + ex.Message);
+                return false;
+            }
+        }
 
-                // Stage the new copy first; the old one stays untouched until this is complete.
-                if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-                CopyDirectory(target, staging);
-                if (!File.Exists(Path.Combine(staging, "metadata", "LoupedeckPackage.yaml")))
-                    log("  warning: the package has no metadata\\LoupedeckPackage.yaml");
+        /// <summary>
+        /// Puts a plugin package folder into Loupedeck's Plugins\\HaulDeck safely: stage, close
+        /// Loupedeck, swap with moves (rolling back on failure), reopen Loupedeck.
+        /// </summary>
+        private static bool InstallFromFolder(string target, string work, Action<string> log)
+        {
+            try
+            {
+                Directory.CreateDirectory(PluginsDir);
+                    var dest = Path.Combine(PluginsDir, PluginName);
+                    // Staging/backup live in the build folder (same drive), not in Loupedeck's Plugins
+                    // folder, so Loupedeck never sees a half-copied plugin.
+                    var staging = Path.Combine(work, "staged-plugin");
+                    var backup = Path.Combine(work, "previous-plugin");
 
-                // Loupedeck keeps the plugin files open, so close it while swapping.
-                var relaunch = StopLoupedeck(log);
-                CleanStrayCopies(log);
+                    // Stage the new copy first; the old one stays untouched until this is complete.
+                    if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+                    CopyDirectory(target, staging);
+                    if (!File.Exists(Path.Combine(staging, "metadata", "LoupedeckPackage.yaml")))
+                        log("  warning: the package has no metadata\\LoupedeckPackage.yaml");
 
-                var swapped = false;
-                for (int attempt = 0; attempt < 20 && !swapped; attempt++)
-                {
-                    try
+                    // Loupedeck keeps the plugin files open, so close it while swapping.
+                    var relaunch = StopLoupedeck(log);
+                    CleanStrayCopies(log);
+
+                    var swapped = false;
+                    for (int attempt = 0; attempt < 20 && !swapped; attempt++)
                     {
-                        if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true);
-                        // Move (not delete) the old copy: a move either fully works or doesn't happen.
-                        if (Directory.Exists(dest)) Directory.Move(dest, backup);
-                        Directory.Move(staging, dest);
-                        swapped = true;
+                        try
+                        {
+                            if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true);
+                            // Move (not delete) the old copy: a move either fully works or doesn't happen.
+                            if (Directory.Exists(dest)) Directory.Move(dest, backup);
+                            Directory.Move(staging, dest);
+                            swapped = true;
+                        }
+                        catch
+                        {
+                            // If the old copy was moved but the new one couldn't go in, put the old one back.
+                            if (!Directory.Exists(dest) && Directory.Exists(backup))
+                                try { Directory.Move(backup, dest); } catch { }
+                            System.Threading.Thread.Sleep(500);
+                        }
                     }
-                    catch
+                    try { if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true); } catch { }
+
+                    StartLoupedeck(relaunch, log);
+
+                    if (!swapped)
                     {
-                        // If the old copy was moved but the new one couldn't go in, put the old one back.
-                        if (!Directory.Exists(dest) && Directory.Exists(backup))
-                            try { Directory.Move(backup, dest); } catch { }
-                        System.Threading.Thread.Sleep(500);
+                        log("  Couldn't replace the old plugin (files still in use). Restart the PC and press Rebuild again.");
+                        return false;
                     }
-                }
-                try { if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true); } catch { }
-
-                StartLoupedeck(relaunch, log);
-
-                if (!swapped)
-                {
-                    log("  Couldn't replace the old plugin (files still in use). Restart the PC and press Rebuild again.");
-                    return false;
-                }
-                log("  installed to " + dest);
-                return true;
+                    log("  installed to " + dest);
+                    return true;
             }
             catch (Exception ex)
             {

@@ -264,8 +264,19 @@ namespace HaulDeck.Net
 
         private bool SendInput(string type, string action, string source)
         {
-            var host = _host;
-            var ok = host != null && !host.IsClosed && State == LinkState.Connected && host.Send(new { type, action });
+            bool ok;
+            if (action != null && action.StartsWith("pc_"))
+            {
+                // Deck PC controls (music, volume): handled right here, never sent to the truck.
+                ok = true;
+                if (type != "up") Services.PcExtras.HandleKey(action);
+                PushPcStatusSoon();
+            }
+            else
+            {
+                var host = _host;
+                ok = host != null && !host.IsClosed && State == LinkState.Connected && host.Send(new { type, action });
+            }
 
             var label = Catalog.Find(action)?.Label ?? action;
             var verb = type == "press" ? "tap" : type == "down" ? "hold" : "release";
@@ -334,11 +345,15 @@ namespace HaulDeck.Net
                     else if (type == "dial")
                     {
                         var diff = doc.RootElement.TryGetProperty("diff", out var d) && d.TryGetInt32(out var di) ? di : 0;
-                        Presets.Turn(LineConnection.Str(doc, "id"), diff);
+                        var id = LineConnection.Str(doc, "id");
+                        if (Services.PcExtras.HandleDial(id, diff)) PushPcStatusSoon();
+                        else Presets.Turn(id, diff);
                     }
                     else if (type == "dial_press")
                     {
-                        Presets.DialPress(LineConnection.Str(doc, "id"));
+                        var id = LineConnection.Str(doc, "id");
+                        if (Services.PcExtras.HandleDialPress(id)) PushPcStatusSoon();
+                        else Presets.DialPress(id);
                     }
                 }
             }
@@ -353,7 +368,13 @@ namespace HaulDeck.Net
             // The chosen layout, then every preset marked "show on deck" (keys as "preset:<id>").
             var actions = Catalog.ActionsForCurrentLayout().ToList();
             actions.AddRange(s.Presets.Where(p => !p.IsDial && p.ShowOnDeck).Select(p => "preset:" + p.Id));
-            var dials = s.Presets.Where(p => p.IsDial && p.ShowOnDeck).Select(p => p.Id).ToArray();
+            var dialList = s.Presets.Where(p => p.IsDial && p.ShowOnDeck).Select(p => p.Id).ToList();
+            if (s.ShowPcDials)
+            {
+                if (!string.IsNullOrEmpty(s.VolumeApp)) dialList.Insert(0, "pc:app_volume");
+                dialList.Insert(string.IsNullOrEmpty(s.VolumeApp) ? 0 : 1, "pc:sys_volume");
+            }
+            var dials = dialList.ToArray();
             deck.Send(JsonSerializer.Serialize(new
             {
                 type = "layout",
@@ -379,7 +400,34 @@ namespace HaulDeck.Net
             return JsonSerializer.Serialize(new { type = "presets", items });
         }
 
-        private void SendPresets(LineConnection deck) => deck.Send(PresetsJson());
+        private void SendPresets(LineConnection deck)
+        {
+            deck.Send(PresetsJson());
+            deck.Send(PcStatusJson());
+        }
+
+        // ---- deck PC extras status (shown on the volume dial) ----
+
+        private string PcStatusJson()
+        {
+            var app = Settings.Current.VolumeApp;
+            var vol = Services.PcExtras.GetAppVolume(app);
+            return JsonSerializer.Serialize(new { type = "pc", appName = app, appVolume = vol ?? -1 });
+        }
+
+        private int _pcPushQueued;
+
+        /// <summary>Tell the deck the new app volume shortly after a change (merged).</summary>
+        public void PushPcStatusSoon()
+        {
+            if (Interlocked.Exchange(ref _pcPushQueued, 1) == 1) return;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(150).ConfigureAwait(false);
+                Interlocked.Exchange(ref _pcPushQueued, 0);
+                BroadcastToDecks(PcStatusJson());
+            });
+        }
 
         private void BroadcastPresets() => BroadcastToDecks(PresetsJson());
 

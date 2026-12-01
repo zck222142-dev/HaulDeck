@@ -38,8 +38,12 @@ namespace HaulDeck.Net
         private string _lastHello;
         private string _lastStateLine;
 
+        /// <summary>Streams the in-game GPS area to paired deck PCs (map mirror).</summary>
+        public MapStreamServer Map { get; } = new MapStreamServer();
+
         public void Start()
         {
+            Map.Start();
             _ = Task.Run(GameLoop);
             _ = Task.Run(ListenLoop);
             _ = Task.Run(DiscoveryLoop);
@@ -48,6 +52,7 @@ namespace HaulDeck.Net
         public void Dispose()
         {
             _cts.Cancel();
+            Map.Dispose();
             try { _listener?.Stop(); } catch { }
             try { _discovery?.Close(); } catch { }
             _game?.Dispose();

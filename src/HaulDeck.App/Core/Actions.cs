@@ -70,7 +70,20 @@ namespace HaulDeck
             new TruckAction("trailer_lift_axle", "Trailer Lift Axle", "Trailer"),
             new TruckAction("trailer_susp_up", "Trailer Susp Up", "Trailer"),
             new TruckAction("trailer_susp_down", "Trailer Susp Down", "Trailer"),
+
+            // Controls for the deck PC itself (handled by HaulDeck on that PC, not sent to the truck)
+            new TruckAction("pc_play_pause", "Play / Pause", "PC & Music"),
+            new TruckAction("pc_prev", "Previous Track", "PC & Music"),
+            new TruckAction("pc_next", "Next Track", "PC & Music"),
+            new TruckAction("pc_app_vol_up", "App Volume +", "PC & Music"),
+            new TruckAction("pc_app_vol_down", "App Volume −", "PC & Music"),
+            new TruckAction("pc_app_mute", "App Mute", "PC & Music"),
+            new TruckAction("pc_sys_vol_up", "PC Volume +", "PC & Music"),
+            new TruckAction("pc_sys_vol_down", "PC Volume −", "PC & Music"),
+            new TruckAction("pc_sys_mute", "PC Mute", "PC & Music"),
         };
+
+        public static readonly string[] MusicKeys = { "pc_play_pause", "pc_prev", "pc_next", "pc_app_mute" };
 
         public static readonly LayoutPreset[] Presets =
         {

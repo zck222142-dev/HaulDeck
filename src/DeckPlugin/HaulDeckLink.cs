@@ -32,6 +32,11 @@ namespace Loupedeck.HaulDeckPlugin
 
         public static event Action PresetsChanged;
 
+        /// <summary>Volume dial info from the HaulDeck app ("pc" message).</summary>
+        public static String PcAppName { get; private set; } = "";
+        public static Int32 PcAppVolume { get; private set; } = -1;
+        public static event Action PcChanged;
+
         public static HaulDeckPreset FindPreset(String id) => Array.Find(Presets, p => p.Id == id);
 
         public static HaulDeckPreset PresetInSlot(String kind, Int32 slot) => Array.Find(Presets, p => p.Kind == kind && p.Slot == slot);
@@ -139,6 +144,11 @@ namespace Loupedeck.HaulDeckPlugin
                             LayoutDials = dials.ToArray();
                             try { LayoutChanged?.Invoke(); } catch { }
                         }
+                        break;
+                    case "pc":
+                        PcAppName = root.TryGetProperty("appName", out var an) ? an.GetString() ?? "" : "";
+                        PcAppVolume = root.TryGetProperty("appVolume", out var av) && av.TryGetInt32(out var avi) ? avi : -1;
+                        try { PcChanged?.Invoke(); } catch { }
                         break;
                     case "presets":
                         if (root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)

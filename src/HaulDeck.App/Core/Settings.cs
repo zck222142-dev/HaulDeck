@@ -32,6 +32,19 @@ namespace HaulDeck
         public string DeckPluginVersion { get; set; } = "";   // HaulDeck version the deck plugin was built from
         public List<Preset> Presets { get; set; } = new List<Preset>();
 
+        // Map mirror. Host: screen area of the in-game GPS (pixels). Client: where to show it.
+        public int MapX { get; set; }
+        public int MapY { get; set; }
+        public int MapWidth { get; set; }
+        public int MapHeight { get; set; }
+        public int MapFps { get; set; } = 12;
+        public string MapMonitor { get; set; } = "";
+        public bool MapAutoOpen { get; set; }
+
+        // Deck PC extras
+        public string VolumeApp { get; set; } = "";          // process name, e.g. a browser
+        public bool ShowPcDials { get; set; } = true;        // app/system volume dials on the layout page
+
         // General
         public string NetworkAdapterId { get; set; } = "";   // "" = Automatic
         public bool StartWithWindows { get; set; }

@@ -50,6 +50,7 @@ jobs:
   deck-plugin:
     name: Deck plugin (Loupedeck / Razer)
     runs-on: windows-latest
+    timeout-minutes: 30
     continue-on-error: true   # a deck plugin hiccup must never block app releases
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +104,7 @@ jobs:
 
   release:
     name: Publish release (when VERSION changes)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.game-plugin.result == 'success' && needs.app.result == 'success'
     needs: [ game-plugin, app, deck-plugin ]
     runs-on: ubuntu-latest
     steps:

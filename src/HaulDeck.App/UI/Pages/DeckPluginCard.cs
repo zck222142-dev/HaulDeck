@@ -28,16 +28,19 @@ namespace HaulDeck.UI.Pages
             void ShowStatus()
             {
                 if (string.IsNullOrEmpty(s.DeckPluginVersion))
-                    status.Text = "Not installed yet. Press the button to build it and add it to the Loupedeck software. It takes a minute or two.";
+                    status.Text = "Not installed yet. Press Install: it downloads the deck plugin and adds it to the Loupedeck software.";
                 else if (s.DeckPluginVersion != current)
-                    status.Text = $"Installed from {s.DeckPluginVersion}. HaulDeck is now {current}: rebuild to update the deck plugin too.";
+                    status.Text = $"Installed from {s.DeckPluginVersion}. HaulDeck is now {current}: press Reinstall to update the deck plugin too.";
                 else
                     status.Text = $"Installed (version {current}).";
             }
 
-            build = Ui.Primary(string.IsNullOrEmpty(s.DeckPluginVersion) ? "Build & install deck plugin" : "Rebuild deck plugin", async () =>
+            Button advanced = null;
+
+            async System.Threading.Tasks.Task Run(Func<Action<string>, System.Threading.Tasks.Task<DeckPluginBuilder.Result>> job, bool isDownload)
             {
                 build.IsEnabled = false;
+                advanced.IsEnabled = false;
                 extra.Children.Clear();
                 log.Visibility = Visibility.Visible;
                 log.Clear();
@@ -47,11 +50,13 @@ namespace HaulDeck.UI.Pages
                     log.ScrollToEnd();
                 }));
 
-                var result = await DeckPluginBuilder.BuildAndInstallAsync(Append);
+                var result = await job(Append);
 
                 build.IsEnabled = true;
-                build.Content = "Rebuild deck plugin";
+                advanced.IsEnabled = true;
+                build.Content = "Reinstall deck plugin";
                 ShowStatus();
+                status.Foreground = Ui.Text;
                 switch (result)
                 {
                     case DeckPluginBuilder.Result.Ok:
@@ -64,7 +69,7 @@ namespace HaulDeck.UI.Pages
                         extra.Children.Add(CopyButton(log));
                         break;
                     case DeckPluginBuilder.Result.NeedsDotnet:
-                        status.Text = "One thing is missing: the free .NET 8 SDK from Microsoft. Install it, then press the button again.";
+                        status.Text = "Building on this PC needs the free .NET 8 SDK from Microsoft. Install it, then press the button again.";
                         status.Foreground = Ui.Amber;
                         extra.Children.Add(Ui.Row(Ui.Secondary("Download .NET 8 SDK", () =>
                             Process.Start(new ProcessStartInfo(DeckPluginBuilder.DotnetDownloadUrl) { UseShellExecute = true }))));
@@ -74,20 +79,33 @@ namespace HaulDeck.UI.Pages
                         status.Foreground = Ui.Amber;
                         break;
                     default:
-                        status.Text = "The build didn't work. Copy the log and send it to the developer.";
-                        status.Foreground = Ui.Red;
-                        extra.Children.Add(CopyButton(log));
+                        if (isDownload)
+                        {
+                            status.Text = "There's no ready-made deck plugin for this version yet. You can build it on this PC instead (needs the free .NET 8 SDK).";
+                            status.Foreground = Ui.Amber;
+                            extra.Children.Add(Ui.Row(Ui.Primary("Build on this PC", () => _ = Run(DeckPluginBuilder.BuildAndInstallAsync, false))));
+                        }
+                        else
+                        {
+                            status.Text = "The build didn't work. Copy the log and send it to the developer.";
+                            status.Foreground = Ui.Red;
+                            extra.Children.Add(CopyButton(log));
+                        }
                         break;
                 }
-            });
+            }
+
+            build = Ui.Primary(string.IsNullOrEmpty(s.DeckPluginVersion) ? "Install deck plugin" : "Reinstall deck plugin",
+                () => _ = Run(DeckPluginBuilder.DownloadAndInstallAsync, true));
+            advanced = Ui.Secondary("Build on this PC (advanced)", () => _ = Run(DeckPluginBuilder.BuildAndInstallAsync, false));
 
             ShowStatus();
             return Ui.Stack(
                 Ui.Heading("Deck plugin"),
                 Ui.Card(Ui.Stack(
-                    Ui.Body("This puts the HaulDeck buttons in your Loupedeck software. It's built on this PC because it needs files from the Loupedeck app."),
+                    Ui.Body("This puts the HaulDeck buttons in your Loupedeck software (Razer Stream Controller and Loupedeck decks)."),
                     status,
-                    build,
+                    Ui.Row(build, advanced),
                     extra,
                     log,
                     Ui.Row(Ui.Secondary("Keyboard acting weird? Release stuck Ctrl/Alt/Shift", () =>

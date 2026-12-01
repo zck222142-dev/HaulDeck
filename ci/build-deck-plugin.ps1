@@ -26,14 +26,28 @@ function Find-PluginApi {
     return $null
 }
 
+# Unpack the installer, then anything packed inside it (msi / cab / 7z / zip), a few levels deep.
 $unpack = Join-Path $work "unpacked"
 & 7z x $installer "-o$unpack" -y | Out-Null
+for ($level = 0; $level -lt 3; $level++) {
+    $inner = Get-ChildItem $unpack -Recurse -Include *.msi,*.cab,*.7z,*.zip,*.nupkg -ErrorAction SilentlyContinue
+    foreach ($f in $inner) {
+        $dest = "$($f.FullName)_x"
+        if (Test-Path $dest) { continue }
+        & 7z x $f.FullName "-o$dest" -y | Out-Null
+    }
+}
 $api = Find-PluginApi
+if ($api) { Note "Found PluginApi.dll inside the installer" }
 if (-not $api) {
+    # Silent install, each try capped at 4 minutes so a hidden prompt can't hang the build.
     foreach ($flags in @("/S", "/quiet /norestart", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART")) {
         Note "Trying silent install: $flags"
         $p = Start-Process -FilePath $installer -ArgumentList $flags -PassThru
-        if (-not $p.WaitForExit(600000)) { try { $p.Kill() } catch {} }
+        $done = $p.WaitForExit(240000)
+        if (-not $done) { Note "Install with $flags timed out"; try { $p.Kill($true) } catch { try { $p.Kill() } catch {} } }
+        # Close anything the installer started (Loupedeck itself, updaters).
+        Get-Process | Where-Object { $_.Name -match 'Loupedeck|LogiPlugin|Logi' } | ForEach-Object { try { $_.Kill() } catch {} }
         Start-Sleep -Seconds 5
         $api = Find-PluginApi
         if ($api) { break }
@@ -47,27 +61,61 @@ $apiDir = Split-Path $api
 dotnet tool install --global LogiPluginTool | Out-Null
 $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
 Push-Location $work
-logiplugintool generate HaulDeck
+$null | logiplugintool generate HaulDeck   # no keyboard: never wait for an answer
 Pop-Location
 $project = Join-Path $work "HaulDeckPlugin"
 $src = Join-Path $project "src"
 if (Test-Path "$src\Actions") { Remove-Item "$src\Actions" -Recurse -Force }
 $ours = Join-Path $src "HaulDeck"
 New-Item -ItemType Directory -Force -Path $ours | Out-Null
-$features = @("HAULDECK_HOLD","HAULDECK_FOLDER_REFRESH","HAULDECK_FOLDER_HOLD","HAULDECK_FOLDER_DIALS","HAULDECK_DIAL_SLOTS","HAULDECK_PRESET_TOUCH")
-$header = ($features | ForEach-Object { "#define $_" }) -join "`r`n"
-Get-ChildItem "src/DeckPlugin/*.cs" | ForEach-Object {
-    Set-Content -Path (Join-Path $ours $_.Name) -Value ($header + "`r`n" + (Get-Content $_.FullName -Raw)) -Encoding UTF8
+$features = [System.Collections.Generic.List[string]]@("HAULDECK_HOLD","HAULDECK_FOLDER_REFRESH","HAULDECK_FOLDER_HOLD","HAULDECK_FOLDER_DIALS","HAULDECK_DIAL_SLOTS","HAULDECK_PRESET_TOUCH")
+
+function Copy-Sources {
+    Get-ChildItem $ours -Filter *.cs | Remove-Item -Force
+    $header = ($features | ForEach-Object { "#define $_" }) -join "`r`n"
+    Get-ChildItem "src/DeckPlugin/*.cs" | ForEach-Object {
+        Set-Content -Path (Join-Path $ours $_.Name) -Value ($header + "`r`n" + (Get-Content $_.FullName -Raw)) -Encoding UTF8
+    }
 }
 
-# 4. Build. Point the template at the PluginApi.dll we found, wherever it is.
-$csproj = Get-ChildItem $src -Filter *.csproj | Select-Object -First 1
-Note "Template project: $($csproj.Name)"
-dotnet build $project -c Release "-p:PluginApiDir=$apiDir\" 2>&1 | Tee-Object -Variable buildOut | Out-Host
-if ($LASTEXITCODE -ne 0) {
-    ($buildOut | Select-String ": error " | Select-Object -First 8) | ForEach-Object { Write-Host "::error title=Deck plugin build::$_" }
-    exit 1
+# Which "#if HAULDECK_*" blocks surround a line of one of our files?
+function Features-At($file, [int]$line) {
+    $active = New-Object System.Collections.Generic.List[string]
+    $lines = Get-Content (Join-Path $ours $file)
+    for ($i = 0; $i -lt [Math]::Min($line, $lines.Count); $i++) {
+        $t = $lines[$i].Trim()
+        if ($t.StartsWith("#if ")) { $active.Add($t.Substring(4).Trim()) }
+        elseif ($t.StartsWith("#endif") -and $active.Count -gt 0) { $active.RemoveAt($active.Count - 1) }
+    }
+    return $active | Where-Object { $_ -like "HAULDECK_*" }
 }
+
+# 4. Build. The template finds the installed PluginApi.dll by itself (as it does on a
+#    normal PC with Loupedeck installed). If an optional feature
+#    doesn't compile against this Loupedeck version, turn off just that feature and retry.
+$csproj = Get-ChildItem $src -Filter *.csproj | Select-Object -First 1
+# Show how the template references PluginApi (one annotation, lines joined with %0A).
+$refLines = (Get-Content $csproj.FullName | Select-String -Pattern 'PluginApi|TargetFramework' | ForEach-Object { $_.Line.Trim() }) -join '%0A'
+Note "Template project: $($csproj.Name)%0A$refLines"
+$built = $false
+for ($attempt = 0; $attempt -lt 8; $attempt++) {
+    Copy-Sources
+    $buildOut = $null | dotnet build $project -c Release 2>&1
+    $buildOut | Out-Host
+    if ($LASTEXITCODE -eq 0) { $built = $true; break }
+
+    $dropped = $false
+    foreach ($m in [regex]::Matches(($buildOut -join "`n"), '(HaulDeck\w+\.cs)\((\d+),\d+\): error[^\r\n]*')) {
+        Write-Host "::warning title=Deck plugin build::$($m.Value)"
+        foreach ($f in (Features-At $m.Groups[1].Value ([int]$m.Groups[2].Value))) {
+            if ($features.Remove($f)) { Note "Turning off $f for this Loupedeck version"; $dropped = $true }
+        }
+    }
+    if (-not $dropped) { break }
+}
+if (-not $built) { Write-Host "::error title=Deck plugin::build failed"; exit 1 }
+Note ("Built with: " + ($features -join ", "))
+Set-Content -Path (Join-Path $OutDir "features.txt") -Value ($features -join ",")
 
 # 5. Package: the folder that holds metadata\LoupedeckPackage.yaml is the plugin package.
 $yaml = Get-ChildItem $project -Recurse -Filter LoupedeckPackage.yaml |
