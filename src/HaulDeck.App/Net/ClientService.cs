@@ -247,18 +247,35 @@ namespace HaulDeck.Net
         }
 
         /// <summary>Quick tap.</summary>
-        public bool Press(string action) => SendInput("press", action);
+        public bool Press(string action, string source = "app") => SendInput("press", action, source);
 
         /// <summary>Press and hold until <see cref="Up"/> (engine starter, suspension, trailer brake…).</summary>
-        public bool Down(string action) => SendInput("down", action);
+        public bool Down(string action, string source = "app") => SendInput("down", action, source);
 
-        public bool Up(string action) => SendInput("up", action);
+        public bool Up(string action, string source = "app") => SendInput("up", action, source);
 
-        private bool SendInput(string type, string action)
+        // ---- "Recent presses" list for troubleshooting ----
+        private readonly LinkedList<string> _recent = new LinkedList<string>();
+
+        public string[] RecentInputs
+        {
+            get { lock (_recent) return _recent.ToArray(); }
+        }
+
+        private bool SendInput(string type, string action, string source)
         {
             var host = _host;
-            if (host == null || host.IsClosed || State != LinkState.Connected) return false;
-            return host.Send(new { type, action });
+            var ok = host != null && !host.IsClosed && State == LinkState.Connected && host.Send(new { type, action });
+
+            var label = Catalog.Find(action)?.Label ?? action;
+            var verb = type == "press" ? "tap" : type == "down" ? "hold" : "release";
+            lock (_recent)
+            {
+                _recent.AddFirst($"{DateTime.Now:HH:mm:ss.fff}  {source,-6}  {verb,-7}  {label}{(ok ? "" : "   (not sent: no link)")}");
+                while (_recent.Count > 14) _recent.RemoveLast();
+            }
+            Raise();
+            return ok;
         }
 
         // ================= deck plugin server (localhost) =================
@@ -308,7 +325,7 @@ namespace HaulDeck.Net
                     if (type == "press" || type == "down" || type == "up")
                     {
                         var action = LineConnection.Str(doc, "action");
-                        if (!string.IsNullOrEmpty(action)) SendInput(type, action);
+                        if (!string.IsNullOrEmpty(action)) SendInput(type, action, "deck");
                     }
                     else if (type == "preset")
                     {

@@ -137,21 +137,21 @@ namespace HaulDeck.Net
                 switch (s.Kind)
                 {
                     case StepKind.Tap:
-                        _client.Press(s.Action);
+                        _client.Press(s.Action, "preset");
                         await Task.Delay(120, ct).ConfigureAwait(false);   // let the game see it before the next step
                         break;
                     case StepKind.Hold:
-                        _client.Down(s.Action);
+                        _client.Down(s.Action, "preset");
                         held.Add(s.Action);
                         try { await Task.Delay(ms, ct).ConfigureAwait(false); }
-                        finally { _client.Up(s.Action); held.Remove(s.Action); }
+                        finally { _client.Up(s.Action, "preset"); held.Remove(s.Action); }
                         break;
                     case StepKind.Down:
-                        _client.Down(s.Action);
+                        _client.Down(s.Action, "preset");
                         held.Add(s.Action);
                         break;
                     case StepKind.Up:
-                        _client.Up(s.Action);
+                        _client.Up(s.Action, "preset");
                         held.Remove(s.Action);
                         break;
                     case StepKind.Wait:

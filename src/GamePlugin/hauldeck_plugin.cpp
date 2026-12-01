@@ -43,7 +43,7 @@
 
 namespace {
 
-constexpr const char* kPluginVersion = "0.3.0";
+constexpr const char* kPluginVersion = "0.3.1";
 constexpr int kMaxHoldMs = 15000;     // safety cap for press-and-hold
 constexpr int kMinPressMs = 60;       // a press is always visible to the game for at least this long
 constexpr unsigned short kBridgePort = 47801;
@@ -251,8 +251,9 @@ SCSAPI_RESULT OnInputEvent(scs_input_event_t* const event_info, const scs_u32_t 
 
 SCSAPI_VOID OnInputActive(const scs_u8_t active, const scs_context_t) {
     if (!active) {
-        // Device paused by the game (menus etc.): drop holds so nothing sticks down.
-        g_held.clear();
+        // Device paused by the game (menus etc.). Drop presses that haven't started, but keep
+        // track of held inputs: if we forgot them without sending a release, the game would
+        // still think they're down and the next press of that control would do nothing.
         std::lock_guard<std::mutex> lock(g_pressLock);
         g_pending.clear();
     }

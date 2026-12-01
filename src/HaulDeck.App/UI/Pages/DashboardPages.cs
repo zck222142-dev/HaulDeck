@@ -151,6 +151,7 @@ namespace HaulDeck.UI.Pages
         private readonly Ellipse _linkDot, _gameDot, _deckDot;
         private readonly WrapPanel _pad = new WrapPanel();
         private readonly TextBlock _speed = new TextBlock { FontSize = 40, FontWeight = FontWeights.Bold, Foreground = Ui.Amber };
+        private readonly TextBlock _recent = new TextBlock { FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12, Foreground = Ui.Muted };
 
         public ClientDashboardPage(MainWindow main) : base(main)
         {
@@ -171,6 +172,9 @@ namespace HaulDeck.UI.Pages
                 Ui.Heading("Test pad"),
                 Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
                 _pad,
+                Ui.Heading("Recent presses"),
+                Ui.Body("Every press sent to the truck and where it came from (deck, app or preset). Handy for spotting double presses."),
+                Ui.Card(_recent),
                 Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
                        Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))),
                 DeckPluginCard.Create(main),
@@ -265,6 +269,8 @@ namespace HaulDeck.UI.Pages
 
             var st = c.LastState;
             _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";
+            var recent = c.RecentInputs;
+            _recent.Text = recent.Length == 0 ? "Nothing pressed yet." : string.Join("\n", recent);
 
             foreach (var child in _pad.Children.OfType<Button>())
             {

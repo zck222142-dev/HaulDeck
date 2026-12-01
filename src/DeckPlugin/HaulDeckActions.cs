@@ -79,6 +79,7 @@ namespace Loupedeck.HaulDeckPlugin
         // ---- touch handling shared by single keys and the layout page ----
 
         private static readonly Dictionary<String, DateTime> TouchedAt = new Dictionary<String, DateTime>();
+        private static readonly Dictionary<String, DateTime> CommandAt = new Dictionary<String, DateTime>();
         private static readonly HashSet<String> HeldByTouch = new HashSet<String>();
 
         /// <summary>Finger down on a key: fire on/off controls now, start holding hold controls.</summary>
@@ -95,6 +96,8 @@ namespace Loupedeck.HaulDeckPlugin
                 }
                 else
                 {
+                    // Loupedeck may have already reported this same press as a tap a moment ago.
+                    if (CommandAt.TryGetValue(id, out var c) && (DateTime.UtcNow - c).TotalMilliseconds < 500) return;
                     HaulDeckLink.Press(id);
                 }
             }
@@ -131,7 +134,8 @@ namespace Loupedeck.HaulDeckPlugin
             lock (TouchedAt)
             {
                 if (TouchedAt.TryGetValue(id, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 1200)
-                    return;
+                    return;   // already handled by the touch
+                CommandAt[id] = DateTime.UtcNow;
             }
             HaulDeckLink.Press(id);
         }
