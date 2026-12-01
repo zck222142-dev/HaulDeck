@@ -26,11 +26,21 @@ namespace HaulDeck.UI.Pages
         /// <summary>Redraw dynamic parts. Always runs on the UI thread.</summary>
         protected virtual void Refresh() { }
 
-        /// <summary>Use as a service event handler: marshals to the UI thread and refreshes.</summary>
+        private int _refreshQueued;
+
+        /// <summary>
+        /// Use as a service event handler: marshals to the UI thread and refreshes.
+        /// Bursts are merged and capped at ~8 redraws a second so clicks stay responsive.
+        /// </summary>
         protected void RefreshSoon()
         {
-            if (Dispatcher.CheckAccess()) Refresh();
-            else Dispatcher.BeginInvoke(new Action(Refresh));
+            if (System.Threading.Interlocked.Exchange(ref _refreshQueued, 1) == 1) return;
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(120);
+                System.Threading.Interlocked.Exchange(ref _refreshQueued, 0);
+                Refresh();
+            }), DispatcherPriority.Background);
         }
 
         /// <summary>Calls Refresh on a timer (for things that change without an event).</summary>

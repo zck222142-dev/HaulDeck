@@ -183,12 +183,24 @@ namespace HaulDeck.UI.Pages
             {
                 var action = Catalog.Find(id);
                 if (action == null) continue;   // gauges aren't buttons
-                var b = Ui.Secondary(action.Label, () => Main.Client?.Press(action.Id));
+                var b = Ui.Secondary(action.Label, null);
                 b.Tag = action.Id;
                 b.Width = 140;
                 b.Height = 64;
                 b.Margin = new Thickness(0, 0, 10, 10);
                 b.FontSize = 13;
+                // Fire on press-down like a real deck key (a click needs press AND release on the
+                // same spot, which felt unreliable), and flash so you can see it registered.
+                b.PreviewMouseLeftButtonDown += async (_, e) =>
+                {
+                    e.Handled = true;
+                    var sent = Main.Client?.Press(action.Id) == true;
+                    b.BorderBrush = sent ? Ui.Amber : Ui.Red;
+                    b.BorderThickness = new Thickness(2);
+                    await System.Threading.Tasks.Task.Delay(180);
+                    b.BorderThickness = new Thickness(1);
+                    Refresh();
+                };
                 _pad.Children.Add(b);
             }
         }
@@ -216,10 +228,22 @@ namespace HaulDeck.UI.Pages
 
             foreach (var child in _pad.Children.OfType<Button>())
             {
+                if (child.BorderThickness.Left > 1) continue;   // mid-flash, leave it
                 var on = st != null && IsOn(child.Tag as string, st);
-                child.BorderBrush = on ? Ui.Green : Ui.Line;
-                child.Background = on ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1F, 0x3B, 0x27)) : System.Windows.Media.Brushes.Transparent;
+                var border = on ? Ui.Green : Ui.Line;
+                var bg = on ? OnBackground : System.Windows.Media.Brushes.Transparent;
+                if (!ReferenceEquals(child.BorderBrush, border)) child.BorderBrush = border;
+                if (!ReferenceEquals(child.Background, bg)) child.Background = bg;
             }
+        }
+
+        private static readonly System.Windows.Media.SolidColorBrush OnBackground = CreateOnBackground();
+
+        private static System.Windows.Media.SolidColorBrush CreateOnBackground()
+        {
+            var b = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1F, 0x3B, 0x27));
+            b.Freeze();
+            return b;
         }
 
         public static bool IsOn(string id, TruckState s) => id switch
