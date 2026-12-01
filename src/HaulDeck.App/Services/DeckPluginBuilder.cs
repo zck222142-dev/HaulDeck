@@ -166,8 +166,8 @@ namespace HaulDeck.Services
                 var s = Settings.Current;
                 s.DeckPluginVersion = AppInfo.Version.ToString(3);
                 s.Save();
-                log("Done! Now quit the Loupedeck app completely (right-click its tray icon > Quit) and open it again.");
-                log("HaulDeck will show in the Add-on Manager, and its actions in the action list.");
+                log("Done! HaulDeck is in Loupedeck's Add-on Manager. Drag \"HaulDeck Layout\" onto a key.");
+                log("If the Loupedeck app didn't reopen by itself, start it from the Start menu.");
                 return result;
             }
             catch (Exception ex)
@@ -226,16 +226,48 @@ namespace HaulDeck.Services
                 catch (Exception ex) { log("  (couldn't create the installer file: " + ex.Message + ")"); }
 
                 var dest = Path.Combine(PluginsDir, PluginName);
-                if (Directory.Exists(dest))
+                // Staging/backup live in the build folder (same drive), not in Loupedeck's Plugins
+                // folder, so Loupedeck never sees a half-copied plugin.
+                var staging = Path.Combine(work, "staged-plugin");
+                var backup = Path.Combine(work, "previous-plugin");
+
+                // Stage the new copy first; the old one stays untouched until this is complete.
+                if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+                CopyDirectory(target, staging);
+                if (!File.Exists(Path.Combine(staging, "metadata", "LoupedeckPackage.yaml")))
+                    log("  warning: the package has no metadata\\LoupedeckPackage.yaml");
+
+                // Loupedeck keeps the plugin files open, so close it while swapping.
+                var relaunch = StopLoupedeck(log);
+
+                var swapped = false;
+                for (int attempt = 0; attempt < 20 && !swapped; attempt++)
                 {
-                    try { Directory.Delete(dest, recursive: true); }
+                    try
+                    {
+                        if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true);
+                        // Move (not delete) the old copy: a move either fully works or doesn't happen.
+                        if (Directory.Exists(dest)) Directory.Move(dest, backup);
+                        Directory.Move(staging, dest);
+                        swapped = true;
+                    }
                     catch
                     {
-                        log("  The old HaulDeck plugin is in use. Quit the Loupedeck app (right-click its tray icon > Quit) and press Rebuild again.");
-                        return false;
+                        // If the old copy was moved but the new one couldn't go in, put the old one back.
+                        if (!Directory.Exists(dest) && Directory.Exists(backup))
+                            try { Directory.Move(backup, dest); } catch { }
+                        System.Threading.Thread.Sleep(500);
                     }
                 }
-                CopyDirectory(target, dest);
+                try { if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true); } catch { }
+
+                StartLoupedeck(relaunch, log);
+
+                if (!swapped)
+                {
+                    log("  Couldn't replace the old plugin (files still in use). Restart the PC and press Rebuild again.");
+                    return false;
+                }
                 log("  installed to " + dest);
                 return true;
             }
@@ -244,6 +276,51 @@ namespace HaulDeck.Services
                 log("  install failed: " + ex.Message);
                 return false;
             }
+        }
+
+        // Loupedeck / Logi processes that can hold plugin files open.
+        private static readonly string[] LoupedeckUi = { "LoupedeckConfig", "Loupedeck2", "Loupedeck" };
+        private static readonly string[] LoupedeckServices = { "LogiPluginService", "LogiPluginServiceNative" };
+
+        /// <summary>Closes the Loupedeck app and plugin service. Returns the app's path to reopen it.</summary>
+        private static string StopLoupedeck(Action<string> log)
+        {
+            string appPath = null;
+            var procs = LoupedeckUi.Concat(LoupedeckServices).SelectMany(n =>
+            {
+                try { return Process.GetProcessesByName(n); } catch { return new Process[0]; }
+            }).ToList();
+            if (procs.Count == 0) return null;
+
+            log("  Closing the Loupedeck software while the plugin is replaced…");
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (appPath == null && LoupedeckUi.Contains(p.ProcessName, StringComparer.OrdinalIgnoreCase))
+                        appPath = p.MainModule?.FileName;
+                }
+                catch { }
+                try { p.Kill(entireProcessTree: true); } catch { }
+            }
+            foreach (var p in procs)
+            {
+                try { p.WaitForExit(8000); } catch { }
+                p.Dispose();
+            }
+            System.Threading.Thread.Sleep(500);
+            return appPath;
+        }
+
+        private static void StartLoupedeck(string appPath, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(appPath) || !File.Exists(appPath)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(appPath) { UseShellExecute = true });
+                log("  Reopened the Loupedeck software.");
+            }
+            catch (Exception ex) { log("  Please reopen the Loupedeck software (" + ex.Message + ")."); }
         }
 
         private static void CopyDirectory(string from, string to)

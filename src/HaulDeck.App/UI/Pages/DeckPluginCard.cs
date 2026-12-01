@@ -55,7 +55,7 @@ namespace HaulDeck.UI.Pages
                 switch (result)
                 {
                     case DeckPluginBuilder.Result.Ok:
-                        status.Text = "Installed! Quit the Loupedeck app (tray icon > Quit) and reopen it. Then drag \"HaulDeck Layout\" onto one key: pressing it opens your whole layout.";
+                        status.Text = "Installed! Loupedeck restarts by itself. Drag \"HaulDeck Layout\" onto one key: pressing it opens your whole layout.";
                         status.Foreground = Ui.Green;
                         break;
                     case DeckPluginBuilder.Result.OkWithoutHold:
