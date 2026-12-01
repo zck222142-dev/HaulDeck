@@ -124,6 +124,7 @@ namespace HaulDeck.UI.Pages
                     var ip = _manualIp.Text.Trim();
                     if (ip.Length > 0) Connect(ip, AppInfo.LanPort, ip);
                 })),
+                NetworkParts.FirewallHelper(main),
                 NetworkParts.ConnectionPicker(main, isHost: false),
                 Ui.Row(Ui.Secondary("Back", () => main.StartOver())));
         }
@@ -141,10 +142,10 @@ namespace HaulDeck.UI.Pages
             if (_searching) return;
             _searching = true;
             _searchButton.IsEnabled = false;
-            _searchStatus.Text = "Searching…";
+            _searchStatus.Text = "Searching your network (takes about 5 seconds)…";
             _hosts.Children.Clear();
 
-            var found = await Discovery.FindHostsAsync(TimeSpan.FromSeconds(2));
+            var found = await Discovery.FindHostsAsync(TimeSpan.FromSeconds(5));
 
             _searching = false;
             _searchButton.IsEnabled = true;

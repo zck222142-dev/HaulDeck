@@ -17,14 +17,18 @@ namespace HaulDeck.Services
         {
             try
             {
-                var psi = new ProcessStartInfo("netsh", $"advfirewall firewall show rule name=\"{RuleName}\"")
+                // "verbose" is required: without it netsh doesn't print the program path.
+                var psi = new ProcessStartInfo("netsh", $"advfirewall firewall show rule name=\"{RuleName}\" verbose")
                 {
                     UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                 };
                 using var p = Process.Start(psi);
                 var output = p.StandardOutput.ReadToEnd();
                 p.WaitForExit(5000);
-                return p.ExitCode == 0 && output.IndexOf(AppInfo.ExePath, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (p.ExitCode != 0) return false;
+                // Accept the rule if it points at this exe (netsh may print the path in different casing).
+                return output.IndexOf(AppInfo.ExePath, StringComparison.OrdinalIgnoreCase) >= 0
+                    || output.IndexOf(System.IO.Path.GetFileName(AppInfo.ExePath), StringComparison.OrdinalIgnoreCase) >= 0;
             }
             catch
             {

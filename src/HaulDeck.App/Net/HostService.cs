@@ -153,6 +153,25 @@ namespace HaulDeck.Net
             var first = await conn.ReadLineAsync(TimeSpan.FromSeconds(10), _cts.Token).ConfigureAwait(false);
             if (first == null) return;
 
+            // Network scan from a deck PC ("are you a HaulDeck host?"): answer and hang up.
+            if (LineConnection.TypeOf(first, out var probeDoc) == "probe")
+            {
+                probeDoc?.Dispose();
+                conn.Send(new
+                {
+                    type = "hauldeck_host",
+                    hostId = settings.HostId,
+                    name = Environment.MachineName,
+                    port = AppInfo.LanPort,
+                    game = settings.Game,
+                    version = AppInfo.Version.ToString(3),
+                });
+                await Task.Delay(200).ConfigureAwait(false);
+                conn.Dispose();
+                return;
+            }
+            probeDoc?.Dispose();
+
             string clientId, clientName, token;
             using (var helloDoc = LineConnection.TypeOf(first, out var d) == "hello" ? d : null)
             {
