@@ -39,7 +39,8 @@ namespace HaulDeck.UI.Pages
                 Ui.Card(Ui.Stack(gameRow, deckRow)),
                 _codeCard,
                 _error,
-                Ui.Body("If Windows asks whether HaulDeck may use the network, allow it on Private networks. That's how the two PCs talk."),
+                NetworkParts.FirewallHelper(main),
+                NetworkParts.ConnectionPicker(main, isHost: true),
                 Ui.Row(Ui.Secondary("Back", () => main.StartOver())));
         }
 
@@ -115,12 +116,15 @@ namespace HaulDeck.UI.Pages
                 _hosts,
                 _searchButton,
                 Ui.Heading("Not showing up?"),
-                Ui.Body("Type the game PC's IP address (run ipconfig on it and look for IPv4 Address)."),
+                Ui.Body("1. On the game PC, press \"Allow HaulDeck through Windows Firewall\" on HaulDeck's screen."),
+                Ui.Body("2. Make sure both PCs are on the same network. Guest Wi-Fi networks often block devices from seeing each other."),
+                Ui.Body("3. Or type the address shown on the game PC's HaulDeck screen (\"This PC's address\"):"),
                 Ui.Row(_manualIp, Ui.Secondary("Connect", () =>
                 {
                     var ip = _manualIp.Text.Trim();
                     if (ip.Length > 0) Connect(ip, AppInfo.LanPort, ip);
                 })),
+                NetworkParts.ConnectionPicker(main, isHost: false),
                 Ui.Row(Ui.Secondary("Back", () => main.StartOver())));
         }
 

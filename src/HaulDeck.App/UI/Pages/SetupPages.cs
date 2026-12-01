@@ -48,7 +48,7 @@ namespace HaulDeck.UI.Pages
                 Ui.Title("What is this PC?"),
                 Ui.Subtitle("Install HaulDeck on both PCs. Pick the role for this one."),
                 Ui.Choice("Host: the game PC",
-                    "This PC runs Euro Truck Simulator 2 or American Truck Simulator (your ROG Ally, for example).",
+                    "This PC runs Euro Truck Simulator 2 or American Truck Simulator. It can be a desktop, laptop or handheld PC.",
                     () => Pick(DeviceRole.Host)),
                 Ui.Choice("Client: the deck PC",
                     "Your stream deck is plugged into this PC.",

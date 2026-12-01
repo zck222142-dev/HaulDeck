@@ -141,6 +141,14 @@ namespace HaulDeck
             Client.Start();
         }
 
+        /// <summary>Restarts the host/client after the network connection choice changes.</summary>
+        public void RestartNetworking()
+        {
+            if (Host != null) { Host.Dispose(); Host = null; EnsureHost(); }
+            if (Client != null) { Client.Dispose(); Client = null; EnsureClient(); }
+            Continue();   // rebuild the current page against the new service
+        }
+
         /// <summary>Wipes setup and goes back to the first question.</summary>
         public void StartOver()
         {

@@ -74,6 +74,8 @@ namespace HaulDeck.UI.Pages
                     _pluginActions)),
                 _codeCard,
                 Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
+                NetworkParts.ConnectionPicker(main, isHost: true),
+                NetworkParts.FirewallHelper(main),
                 DashboardParts.GeneralSettings(main, () => main.Host?.ForgetClients(), "Forget paired decks"));
 
             CheckPlugin(autoUpdate: true);
@@ -170,6 +172,7 @@ namespace HaulDeck.UI.Pages
                 Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
                 _pad,
                 Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main)))),
+                NetworkParts.ConnectionPicker(main, isHost: false),
                 DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
         }
 

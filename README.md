@@ -1,10 +1,10 @@
 # HaulDeck
 
-Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator** from a stream deck, even when the game runs on a different PC (a handheld like the ROG Ally, for example).
+Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator** from a stream deck, even when the game runs on a different PC than the deck. That PC can be a desktop, a laptop or a handheld.
 
 * Deck buttons light up to show what the truck is actually doing: lights, parking brake, trailer attached, and so on.
 * Presses go straight into the game through SCS's official input SDK. No faked key presses, and the game doesn't need to be the focused window.
-* A "radio" dial controls another app's volume separately from the game (for example Brave playing YouTube Music).
+* The two PCs connect over your home network, Wi-Fi or wired. You choose which connection to use, or leave it on Automatic.
 * It's built only on official SDKs: the SCS Telemetry/Input SDK and the deck makers' plugin SDKs.
 
 > **Status: early development.** Not ready for players yet. See the roadmap below.
@@ -18,7 +18,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 │  └─ hauldeck.dll (game plugin)│                │  └─ deck plugin (Loupedeck /   │
 │       telemetry + input device│                │     Razer Stream Controller)   │
 │       ▲ localhost             │                │                                │
-│ HaulDeck app (Host mode) ◄────┼────────────────┼──► radio dial (app volume)     │
+│ HaulDeck app (Host mode) ◄────┼────────────────┼──► (Wi-Fi or wired)            │
 └───────────────────────────────┘                └───────────────────────────────┘
 ```
 
@@ -31,7 +31,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 1. Download the installer from the **[HaulDeck page](https://zck222142-dev.github.io/HaulDeck/)** and run it on **both** PCs.
 2. **Host:** choose ETS2 or ATS. HaulDeck installs the game plugin for you.
 3. **Client:** choose your deck, or press **Auto-detect**.
-4. The two PCs find each other on your network. Confirm the pairing code.
+4. The two PCs find each other on your network, Wi-Fi or wired. Type the pairing code shown on the game PC.
 5. Pick a layout (**Essentials**, **Full Cockpit**, **Heavy Haul**) or **Custom setup**. It's applied to your deck automatically.
 
 ## Roadmap
@@ -40,7 +40,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 - [x] Game plugin: telemetry, input device, local bridge
 - [x] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing, one-press updates
 - [ ] Razer Stream Controller / Loupedeck plugin, three premade layouts + custom
-- [ ] Radio dial (per-app volume)
+- [ ] Extras: deck buttons for apps on the deck PC (for example, the volume of music playing in your browser)
 - [ ] Map on a second monitor
 - [ ] More decks (Elgato Stream Deck, …)
 

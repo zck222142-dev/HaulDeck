@@ -31,6 +31,7 @@ namespace HaulDeck
         public List<string> CustomActions { get; set; } = new List<string>();
 
         // General
+        public string NetworkAdapterId { get; set; } = "";   // "" = Automatic
         public bool StartWithWindows { get; set; }
         public bool CheckForUpdates { get; set; } = true;
 

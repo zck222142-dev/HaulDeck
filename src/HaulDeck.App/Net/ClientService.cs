@@ -85,7 +85,9 @@ namespace HaulDeck.Net
                 bool hardFail = false;
                 try
                 {
-                    var tcp = new TcpClient();
+                    // Use the chosen Wi-Fi/wired connection, if one was picked.
+                    var selected = NetworkAdapters.Selected();
+                    var tcp = selected != null ? new TcpClient(new IPEndPoint(selected.Address, 0)) : new TcpClient();
                     using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         timeout.CancelAfter(TimeSpan.FromSeconds(4));

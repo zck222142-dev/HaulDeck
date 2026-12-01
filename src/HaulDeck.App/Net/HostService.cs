@@ -124,7 +124,10 @@ namespace HaulDeck.Net
         {
             try
             {
-                _listener = new TcpListener(IPAddress.Any, AppInfo.LanPort);
+                // Automatic = listen on every connection; otherwise only on the chosen Wi-Fi/wired one.
+                var selected = NetworkAdapters.Selected();
+                _listener = new TcpListener(selected?.Address ?? IPAddress.Any, AppInfo.LanPort);
+                _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 _listener.Start();
             }
             catch (Exception ex)
@@ -260,7 +263,9 @@ namespace HaulDeck.Net
         {
             try
             {
-                _discovery = new UdpClient(new IPEndPoint(IPAddress.Any, AppInfo.DiscoveryPort)) { EnableBroadcast = true };
+                _discovery = new UdpClient { EnableBroadcast = true, ExclusiveAddressUse = false };
+                _discovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                _discovery.Client.Bind(new IPEndPoint(IPAddress.Any, AppInfo.DiscoveryPort));
             }
             catch (Exception ex)
             {
