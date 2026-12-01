@@ -20,6 +20,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -42,7 +43,9 @@
 
 namespace {
 
-constexpr const char* kPluginVersion = "0.2.0";
+constexpr const char* kPluginVersion = "0.3.0";
+constexpr int kMaxHoldMs = 15000;     // safety cap for press-and-hold
+constexpr int kMinPressMs = 60;       // a press is always visible to the game for at least this long
 constexpr unsigned short kBridgePort = 47801;
 
 using Clock = std::chrono::steady_clock;
@@ -138,12 +141,14 @@ TruckState g_state;
 std::string g_gameId = "unknown";   // "eut2" or "ats"
 std::string g_gameName = "unknown";
 
-struct PendingPress { scs_u32_t index; int holdMs; };
+// What the bridge thread asks the main thread to do.
+enum class PressKind { Tap, Down, Up, ReleaseAll };
+struct PendingPress { PressKind kind; scs_u32_t index; int holdMs; };
 std::mutex g_pressLock;
 std::vector<PendingPress> g_pending;          // filled by bridge thread
 
 // Input state, main thread only.
-struct HeldInput { scs_u32_t index; Clock::time_point releaseAt; };
+struct HeldInput { scs_u32_t index; Clock::time_point pressedAt; Clock::time_point releaseAt; };
 std::vector<HeldInput> g_held;
 std::vector<scs_input_event_t> g_frameEvents;
 size_t g_frameEventPos = 0;
@@ -176,42 +181,60 @@ void BuildFrameEvents() {
     g_frameEvents.clear();
     g_frameEventPos = 0;
     const auto now = Clock::now();
+    const auto minPress = std::chrono::milliseconds(kMinPressMs);
 
-    // Release anything whose hold time is over.
-    for (size_t i = 0; i < g_held.size();) {
-        if (g_held[i].releaseAt <= now) {
-            scs_input_event_t ev{};
-            ev.input_index = g_held[i].index;
-            ev.value_bool.value = 0;
-            g_frameEvents.push_back(ev);
-            g_held.erase(g_held.begin() + static_cast<std::ptrdiff_t>(i));
-        } else {
-            ++i;
-        }
-    }
+    auto emit = [](scs_u32_t index, bool down) {
+        scs_input_event_t ev{};
+        ev.input_index = index;
+        ev.value_bool.value = down ? 1 : 0;
+        g_frameEvents.push_back(ev);
+    };
+    auto findHeld = [](scs_u32_t index) -> HeldInput* {
+        for (auto& h : g_held) if (h.index == index) return &h;
+        return nullptr;
+    };
+    // Releasing right after pressing could land in the same frame and be missed, so keep
+    // every press down for at least kMinPressMs.
+    auto releaseSoon = [&](HeldInput& h) {
+        h.releaseAt = std::max(now, h.pressedAt + minPress);
+    };
 
-    // Start new presses from the deck.
     std::vector<PendingPress> pending;
     {
         std::lock_guard<std::mutex> lock(g_pressLock);
         pending.swap(g_pending);
     }
-    for (const auto& p : pending) {
-        bool alreadyHeld = false;
-        for (auto& h : g_held) {
-            if (h.index == p.index) {          // pressed again while held: just extend
-                h.releaseAt = now + std::chrono::milliseconds(p.holdMs);
-                alreadyHeld = true;
-                break;
-            }
-        }
-        if (alreadyHeld) continue;
 
-        scs_input_event_t ev{};
-        ev.input_index = p.index;
-        ev.value_bool.value = 1;
-        g_frameEvents.push_back(ev);
-        g_held.push_back({p.index, now + std::chrono::milliseconds(p.holdMs)});
+    for (const auto& p : pending) {
+        switch (p.kind) {
+        case PressKind::Tap:
+        case PressKind::Down: {
+            const auto hold = std::chrono::milliseconds(p.kind == PressKind::Down ? kMaxHoldMs : p.holdMs);
+            if (HeldInput* h = findHeld(p.index)) {
+                h->releaseAt = now + hold;              // already down: just keep it down longer
+            } else {
+                emit(p.index, true);
+                g_held.push_back({p.index, now, now + hold});
+            }
+            break;
+        }
+        case PressKind::Up:
+            if (HeldInput* h = findHeld(p.index)) releaseSoon(*h);
+            break;
+        case PressKind::ReleaseAll:
+            for (auto& h : g_held) releaseSoon(h);
+            break;
+        }
+    }
+
+    // Let go of everything whose time is up (never something pressed this same frame).
+    for (size_t i = 0; i < g_held.size();) {
+        if (g_held[i].releaseAt <= now && g_held[i].pressedAt != now) {
+            emit(g_held[i].index, false);
+            g_held.erase(g_held.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
     }
 }
 
@@ -307,15 +330,34 @@ int JsonInt(const std::string& line, const char* key, int fallback) {
     return std::atoi(line.c_str() + p + 1);
 }
 
+void Queue(PressKind kind, scs_u32_t index, int holdMs) {
+    std::lock_guard<std::mutex> lock(g_pressLock);
+    if (g_pending.size() < 128) g_pending.push_back({kind, index, holdMs});
+}
+
+// Messages from the Host app:
+//   {"type":"press","action":"lights"}   tap (held for the action's default time, or "holdMs")
+//   {"type":"down","action":"engine"}    hold until "up" (safety cap kMaxHoldMs)
+//   {"type":"up","action":"engine"}
+//   {"type":"release_all"}               let go of everything (deck disconnected)
 void HandleLine(const std::string& line) {
-    if (JsonString(line, "type") != "press") return;
+    const std::string type = JsonString(line, "type");
+    if (type == "release_all") { Queue(PressKind::ReleaseAll, 0, 0); return; }
+
     const int idx = FindAction(JsonString(line, "action"));
     if (idx < 0) return;
-    int hold = JsonInt(line, "holdMs", kActions[idx].defaultHoldMs);
-    if (hold < 30) hold = 30;
-    if (hold > 3000) hold = 3000;
-    std::lock_guard<std::mutex> lock(g_pressLock);
-    if (g_pending.size() < 64) g_pending.push_back({static_cast<scs_u32_t>(idx), hold});
+    const auto index = static_cast<scs_u32_t>(idx);
+
+    if (type == "press") {
+        int hold = JsonInt(line, "holdMs", kActions[idx].defaultHoldMs);
+        if (hold < kMinPressMs) hold = kMinPressMs;
+        if (hold > 3000) hold = 3000;
+        Queue(PressKind::Tap, index, hold);
+    } else if (type == "down") {
+        Queue(PressKind::Down, index, kMaxHoldMs);
+    } else if (type == "up") {
+        Queue(PressKind::Up, index, 0);
+    }
 }
 
 bool SendAll(SOCKET s, const std::string& line) {
@@ -380,6 +422,7 @@ void BridgeMain() {
             if (n <= 0) {
                 closesocket(client);
                 client = INVALID_SOCKET;
+                Queue(PressKind::ReleaseAll, 0, 0);
             } else {
                 inbuf.append(buf, buf + n);
                 size_t nl;

@@ -236,11 +236,19 @@ namespace HaulDeck.Net
             Set(LinkState.Idle, "");
         }
 
-        public bool Press(string action)
+        /// <summary>Quick tap.</summary>
+        public bool Press(string action) => SendInput("press", action);
+
+        /// <summary>Press and hold until <see cref="Up"/> (engine starter, suspension, trailer brake…).</summary>
+        public bool Down(string action) => SendInput("down", action);
+
+        public bool Up(string action) => SendInput("up", action);
+
+        private bool SendInput(string type, string action)
         {
             var host = _host;
             if (host == null || host.IsClosed || State != LinkState.Connected) return false;
-            return host.Send(new { type = "press", action });
+            return host.Send(new { type, action });
         }
 
         // ================= deck plugin server (localhost) =================
@@ -286,10 +294,10 @@ namespace HaulDeck.Net
                 var type = LineConnection.TypeOf(line, out var doc);
                 using (doc)
                 {
-                    if (type == "press")
+                    if (type == "press" || type == "down" || type == "up")
                     {
                         var action = LineConnection.Str(doc, "action");
-                        if (!string.IsNullOrEmpty(action)) Press(action);
+                        if (!string.IsNullOrEmpty(action)) SendInput(type, action);
                     }
                 }
             }

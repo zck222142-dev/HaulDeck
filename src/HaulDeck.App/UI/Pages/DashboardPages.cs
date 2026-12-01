@@ -189,15 +189,25 @@ namespace HaulDeck.UI.Pages
                 b.Height = 64;
                 b.Margin = new Thickness(0, 0, 10, 10);
                 b.FontSize = 13;
-                // Fire on press-down like a real deck key (a click needs press AND release on the
-                // same spot, which felt unreliable), and flash so you can see it registered.
-                b.PreviewMouseLeftButtonDown += async (_, e) =>
+                // Works like a real deck key: the control is held for as long as you hold the
+                // mouse button (engine starter, suspension, trailer brake), and a quick click is a tap.
+                // The flash shows it was sent (amber) or that the link was down (red).
+                b.PreviewMouseLeftButtonDown += (_, e) =>
                 {
                     e.Handled = true;
-                    var sent = Main.Client?.Press(action.Id) == true;
+                    b.CaptureMouse();   // so letting go anywhere still counts as "release"
+                    var sent = Main.Client?.Down(action.Id) == true;
                     b.BorderBrush = sent ? Ui.Amber : Ui.Red;
                     b.BorderThickness = new Thickness(2);
-                    await System.Threading.Tasks.Task.Delay(180);
+                };
+                b.PreviewMouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (b.IsMouseCaptured) b.ReleaseMouseCapture();
+                };
+                b.LostMouseCapture += (_, __) =>
+                {
+                    Main.Client?.Up(action.Id);
                     b.BorderThickness = new Thickness(1);
                     Refresh();
                 };

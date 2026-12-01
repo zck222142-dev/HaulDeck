@@ -208,11 +208,15 @@ namespace HaulDeck.Net
                 var type = LineConnection.TypeOf(line, out var doc);
                 using (doc)
                 {
-                    if (type == "press") _game?.Send(line);    // same format the plugin expects
+                    // press = tap, down/up = press-and-hold. Same format the plugin expects.
+                    if (type == "press" || type == "down" || type == "up") _game?.Send(line);
                     // Answer pings so the deck PC hears from us even when the game is quiet or closed.
                     else if (type == "ping") conn.Send("{\"type\":\"pong\"}");
                 }
             }
+
+            // Never leave a control stuck down (engine starter, suspension…) if the deck PC vanishes.
+            _game?.Send("{\"type\":\"release_all\"}");
 
             if (_client == conn)
             {
