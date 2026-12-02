@@ -29,6 +29,14 @@ namespace HaulDeck
         public string PairToken { get; set; } = "";
         public string Layout { get; set; } = "";             // preset id or "custom"
         public List<string> CustomActions { get; set; } = new List<string>();
+
+        // Home page panels (deck PC)
+        public bool ShowMusicPanel { get; set; } = true;
+        public bool ShowMapPanel { get; set; } = true;
+
+        // Phone as a deck
+        public bool PhoneEnabled { get; set; } = true;
+        public List<string> PhoneTokens { get; set; } = new List<string>();
         public string DeckPluginVersion { get; set; } = "";   // HaulDeck version the deck plugin was built from
         public List<Preset> Presets { get; set; } = new List<Preset>();
 

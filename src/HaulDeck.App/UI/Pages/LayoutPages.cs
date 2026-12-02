@@ -34,7 +34,7 @@ namespace HaulDeck.UI.Pages
             var s = Settings.Current;
             s.Layout = id;
             s.Save();
-            Main.Client?.PushLayout();
+            Main.Client?.PushLayout(); Main.Phone.PushLayout();
             Main.Continue();
         }
     }
@@ -85,7 +85,7 @@ namespace HaulDeck.UI.Pages
             }
             s.Layout = "custom";
             s.Save();
-            Main.Client?.PushLayout();
+            Main.Client?.PushLayout(); Main.Phone.PushLayout();
             Main.Continue();
         }
     }

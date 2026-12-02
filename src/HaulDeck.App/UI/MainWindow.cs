@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -26,8 +27,8 @@ namespace HaulDeck
         public MainWindow()
         {
             Title = "HaulDeck";
-            Width = 760;
-            Height = 640;
+            Width = 1000;
+            Height = 780;
             MinWidth = 600;
             MinHeight = 500;
             Background = Ui.Bg;
@@ -88,6 +89,7 @@ namespace HaulDeck
                 HaulDeck.Map.MapStore.SaveAll();
                 Host?.Dispose();
                 Client?.Dispose();
+                Phone.Dispose();
             };
         }
 
@@ -133,6 +135,7 @@ namespace HaulDeck
             Client = null;
             Host = new HostService();
             Host.Start();
+            StartPhone();
         }
 
         public void EnsureClient()
@@ -142,6 +145,52 @@ namespace HaulDeck
             Host = null;
             Client = new ClientService();
             Client.Start();
+            StartPhone();
+        }
+
+        // ================= phone as a deck =================
+
+        public PhoneServer Phone { get; } = new PhoneServer();
+
+        /// <summary>Starts (or stops) the phone page, wired to whichever role this PC has.</summary>
+        public void StartPhone()
+        {
+            Phone.OnInput = (type, action) =>
+            {
+                if (Client != null)
+                    return type switch { "down" => Client.Down(action, "phone"), "up" => Client.Up(action, "phone"), _ => Client.Press(action, "phone") };
+                return Host?.GameInput(type, action) ?? false;
+            };
+            Phone.GetLayout = () =>
+            {
+                var ids = Catalog.ActionsForCurrentLayout().Where(id => Catalog.Find(id) != null).ToList();
+                foreach (var m in Catalog.MusicKeys.Concat(new[] { "pc_app_vol_down", "pc_app_vol_up" }))
+                    if (!ids.Contains(m)) ids.Add(m);
+                return ids;
+            };
+            Phone.GetStatus = () =>
+            {
+                TruckState st; bool link, game; string name;
+                if (Client != null)
+                {
+                    st = Client.LastState;
+                    link = Client.State == LinkState.Connected;
+                    game = link && Client.GameConnected && st?.SdkActive == true;
+                    name = Client.HostName;
+                }
+                else
+                {
+                    st = Host?.LastState;
+                    link = true;
+                    game = Host?.GameConnected == true && st?.SdkActive == true;
+                    name = Environment.MachineName;
+                }
+                var on = st == null ? new List<string>() : Catalog.All.Select(a => a.Id).Where(id => ClientDashboardPage.IsOn(id, st)).ToList();
+                return new { link, game, name, speed = st == null ? 0 : Math.Round(st.SpeedMph), unit = "mph", on };
+            };
+
+            if (Settings.Current.PhoneEnabled) Phone.Start();
+            else Phone.Dispose();
         }
 
         // ================= live map (deck PC) =================

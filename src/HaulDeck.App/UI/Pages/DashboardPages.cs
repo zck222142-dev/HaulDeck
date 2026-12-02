@@ -61,23 +61,38 @@ namespace HaulDeck.UI.Pages
             var s = Settings.Current;
             var game = GameInstaller.Get(s.Game);
 
-            _codeCard = Ui.Card(Ui.Stack(Ui.Body("A new deck PC wants to pair. Type this code on it:", Ui.Text), _code));
-            _codeCard.Visibility = Visibility.Collapsed;
+            _codeCard = new Border
+            {
+                Background = Ui.AmberDark, BorderBrush = Ui.Amber, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 10, 16, 10), Margin = new Thickness(0, 10, 0, 0),
+                Child = Ui.Stack(Ui.Body("A new deck PC wants to pair. Type this code on it:", Ui.Text), _code),
+                Visibility = Visibility.Collapsed,
+            };
 
-            Content = Ui.Stack(
-                Ui.Title("Host: " + game.Name),
-                Ui.Subtitle("Leave HaulDeck open while you drive. Minimizing it is fine."),
-                Ui.Card(Ui.Stack(
-                    Ui.Status(out _gameText, out _gameDot),
-                    Ui.Status(out _deckText, out _deckDot),
-                    Ui.Status(out _pluginText, out _pluginDot),
-                    _pluginActions)),
-                _codeCard,
-                Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
-                MapCards.Host(main),
+            // Home: game PC status on top, full map underneath.
+            var speedBox = Ui.Stack(new TextBlock { Text = "Speed", Foreground = Ui.Muted, FontSize = 13 }, _speed);
+            var statusGrid = new Grid();
+            statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var statuses = Ui.Stack(Ui.Status(out _gameText, out _gameDot), Ui.Status(out _deckText, out _deckDot), Ui.Status(out _pluginText, out _pluginDot), _pluginActions);
+            Grid.SetColumn(speedBox, 1);
+            statusGrid.Children.Add(statuses);
+            statusGrid.Children.Add(speedBox);
+
+            var home = HomeParts.Arrange(
+                HomeParts.Panel(game.Name, HomeParts.TruckAccent, Ui.Stack(statusGrid, _codeCard),
+                    new TextBlock { Text = "Leave HaulDeck open while you drive", Foreground = Ui.Muted, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }),
+                MapCards.Host(main), null);
+
+            var settings = Ui.Stack(
+                HomeParts.PhoneSection(main),
                 NetworkParts.ConnectionPicker(main, isHost: true),
                 NetworkParts.FirewallHelper(main),
                 DashboardParts.GeneralSettings(main, () => main.Host?.ForgetClients(), "Forget paired decks"));
+
+            Content = Ui.Stack(
+                Ui.Title("Game PC"),
+                HomeParts.Tabs(0, ("Home", home), ("Settings", settings)));
 
             CheckPlugin(autoUpdate: true);
         }
@@ -170,7 +185,11 @@ namespace HaulDeck.UI.Pages
         private bool _mapAutoOpened;
         private readonly TextBlock _recent = new TextBlock { FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12, Foreground = Ui.Muted };
 
-        public ClientDashboardPage(MainWindow main) : base(main)
+        private readonly HomeParts.MusicPanel _music;
+        private readonly HomeParts.MapPanel _mapPanel;
+        private DateTime _lastSlowRefresh;
+
+        public ClientDashboardPage(MainWindow main, int tab = 0) : base(main)
         {
             var s = Settings.Current;
             var brand = DeckDetector.Get(s.DeckBrand);
@@ -178,27 +197,52 @@ namespace HaulDeck.UI.Pages
 
             BuildPad();
 
-            Content = Ui.Stack(
-                Ui.Title("Client: " + (brand != null ? $"{brand.Name} {s.DeckModel}" : "deck")),
-                Ui.Subtitle($"Layout: {layoutName}. Leave HaulDeck open while you drive."),
+            // ---------- Home ----------
+            var statusRow = new WrapPanel();
+            foreach (var st in new[] { Ui.Status(out _linkText, out _linkDot), Ui.Status(out _gameText, out _gameDot), Ui.Status(out _deckText, out _deckDot) })
+            {
+                st.Margin = new Thickness(0, 2, 24, 2);
+                statusRow.Children.Add(st);
+            }
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var speedBox = Ui.Stack(new TextBlock { Text = "Speed", Foreground = Ui.Muted, FontSize = 13 }, _speed);
+            DockPanel.SetDock(speedBox, Dock.Right);
+            top.Children.Add(speedBox);
+            top.Children.Add(statusRow);
+
+            var truck = HomeParts.Panel("Truck", HomeParts.TruckAccent, Ui.Stack(top, _pad),
+                new TextBlock { Text = "Layout: " + layoutName, Foreground = Ui.Muted, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+            _music = s.ShowMusicPanel ? new HomeParts.MusicPanel(main) : null;
+            _mapPanel = s.ShowMapPanel ? new HomeParts.MapPanel(main) : null;
+            var home = HomeParts.Arrange(truck, _music?.Element, _mapPanel?.Element);
+
+            // ---------- Settings ----------
+            var showMusic = Ui.Check("Show the Music panel on Home", s.ShowMusicPanel);
+            var showMap = Ui.Check("Show the Map panel on Home", s.ShowMapPanel);
+            showMusic.Click += (_, __) => { s.ShowMusicPanel = showMusic.IsChecked == true; s.Save(); Main.Show(new ClientDashboardPage(Main, 1)); };
+            showMap.Click += (_, __) => { s.ShowMapPanel = showMap.IsChecked == true; s.Save(); Main.Show(new ClientDashboardPage(Main, 1)); };
+
+            var settings = Ui.Stack(
+                Ui.Heading("Buttons"),
                 Ui.Card(Ui.Stack(
-                    Ui.Status(out _linkText, out _linkDot),
-                    Ui.Status(out _gameText, out _gameDot),
-                    Ui.Status(out _deckText, out _deckDot))),
-                Ui.Card(Ui.Stack(Ui.Body("Speed"), _speed)),
-                Ui.Heading("Test pad"),
-                Ui.Body("These work like your deck buttons, so you can test everything from here. Green means it's on in the truck."),
-                _pad,
+                    Ui.Body($"Layout: {layoutName}. The layout decides which buttons your deck, the Truck panel and your phone show.", Ui.Text),
+                    Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
+                           Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))))),
                 Ui.Heading("Recent presses"),
                 Ui.Body("Newest at the top. \"touch\" lines are what the deck's screen felt. \"deck\" lines are what was sent to the truck. If a touch shows up but nothing was sent right after it, the deck plugin skipped it."),
                 Ui.Card(_recent),
-                Ui.Row(Ui.Secondary("Change layout", () => Navigate(new LayoutPage(Main))),
-                       Ui.Primary("Presets", () => Navigate(new PresetsPage(Main)))),
+                Ui.Heading("Home page"),
+                Ui.Card(Ui.Stack(showMusic, showMap)),
                 DeckPluginCard.Create(main),
                 ExtrasCard.Create(main),
                 MapCards.Client(main),
+                HomeParts.PhoneSection(main),
                 NetworkParts.ConnectionPicker(main, isHost: false),
                 DashboardParts.GeneralSettings(main, () => { main.Client?.Forget(); main.Continue(); }, "Forget game PC"));
+
+            Content = Ui.Stack(
+                Ui.Title("Deck PC" + (brand != null ? $": {brand.Name} {s.DeckModel}" : "")),
+                HomeParts.Tabs(tab, ("Home", home), ("Settings", settings)));
         }
 
         private void BuildPad()
@@ -268,7 +312,11 @@ namespace HaulDeck.UI.Pages
             }
         }
 
-        protected override void OnShown() => Main.Client.StatusChanged += RefreshSoon;
+        protected override void OnShown()
+        {
+            Main.Client.StatusChanged += RefreshSoon;
+            RefreshEvery(TimeSpan.FromSeconds(2));   // music volume and map status change without events
+        }
         protected override void OnHidden() { if (Main.Client != null) Main.Client.StatusChanged -= RefreshSoon; }
 
         protected override void Refresh()
@@ -294,6 +342,12 @@ namespace HaulDeck.UI.Pages
 
             var st = c.LastState;
             _speed.Text = st == null ? "—" : $"{st.SpeedMph:0} mph";
+            if (DateTime.UtcNow - _lastSlowRefresh > TimeSpan.FromSeconds(2))
+            {
+                _lastSlowRefresh = DateTime.UtcNow;
+                _music?.Refresh();
+                _mapPanel?.Refresh();
+            }
             var recent = c.RecentInputs;
             _recent.Text = recent.Length == 0 ? "Nothing pressed yet." : string.Join("\n", recent);
 

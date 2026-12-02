@@ -32,7 +32,15 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 
 * **Live map:** a map window on the deck PC that follows your truck. It learns as you drive: the game only reports where the truck is, so HaulDeck draws and saves every road you drive, and adds cities as you pick up and deliver jobs. It also shows your speed, the speed limit, your job and the GPS distance left.
 * **Full map (optional):** on the game PC, **Build full map** reads every road and city from your own game files, including the map DLCs you own, using SCS's official unpacking tool (scs_packer). The deck PC gets a copy and draws all roads dimmed, with the roads you've driven highlighted. Nothing from the game is published or shipped with HaulDeck. Map files are read with HaulDeck's own code, written from public notes on the format.
+* **Phone as a deck (preview):** turn on **Settings → Phone as a deck** on either PC, open the address it shows in your phone's browser (same Wi-Fi), and type the pairing code. Your phone gets big touch buttons for your layout, with held buttons working like on a deck. "Add to Home Screen" makes it open like an app. No app store and nothing to install on the phone.
 * **Deck PC sound and media keys:** play/pause, next and previous, PC volume, and a volume dial for one app you choose on the deck PC (any app that plays sound, such as your browser or a music player).
+
+## The app
+
+Both PCs have two tabs:
+
+* **Home:** what you use while driving. On the deck PC: a **Truck** panel (status, speed and test buttons for your layout), a **Music** panel and a **Map** panel (either can be hidden in Settings). On the game PC: game and deck PC status, plus **Full map**.
+* **Settings:** layout and presets, recent presses, the deck plugin, the phone, network connection, updates.
 
 ## Install (once released)
 

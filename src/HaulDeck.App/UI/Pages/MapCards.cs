@@ -86,13 +86,11 @@ namespace HaulDeck.UI.Pages
             copy = Ui.Secondary("Copy log", () => { try { Clipboard.SetText(_log.ToString()); } catch { } });
             Show();
 
-            return Ui.Stack(
-                Ui.Heading("Full map"),
-                Ui.Card(Ui.Stack(
+            return HomeParts.Panel("Full map", HomeParts.MapAccent, Ui.Stack(
                     Ui.Body("Reads every road and city from your own game files (including your map DLCs) so the deck PC's map is complete from the start. Uses SCS's official unpacking tool."),
                     status, bar,
                     Ui.Row(build, stop, copy),
-                    logBox)));
+                    logBox));
         }
 
         // ---------------- deck PC ----------------
@@ -111,7 +109,7 @@ namespace HaulDeck.UI.Pages
             auto.Click += (_, __) => { s.MapAutoOpen = auto.IsChecked == true; s.Save(); };
 
             return Ui.Stack(
-                Ui.Heading("Live map"),
+                Ui.Heading("Map settings"),
                 Ui.Card(Ui.Stack(
                     Ui.Body("A map on this PC that follows your truck. It learns as you drive: every road you drive gets drawn and saved, and cities appear as you pick up and deliver jobs. Drag to move, scroll or pinch to zoom.", Ui.Text),
                     Ui.Row(combo,

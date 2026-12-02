@@ -234,6 +234,18 @@ namespace HaulDeck.Net
             }
         }
 
+        /// <summary>A button press from a phone on the game PC: straight to the game (or to this PC for music keys).</summary>
+        public bool GameInput(string type, string action)
+        {
+            if (action.StartsWith("pc_"))
+                return type == "up" || Services.PcExtras.HandleKey(action);
+            var game = _game;
+            if (game == null || game.IsClosed) return false;
+            if (type == "press" || type == "down" || type == "up")
+                return game.Send(new { type, action });
+            return false;
+        }
+
         // ================= full road map (built from the game files) =================
 
         /// <summary>Tell the deck PC which full map we have, after a build or when it connects.</summary>
