@@ -27,6 +27,10 @@ namespace HaulDeck.Map
         private static Thread _thread;
         private const double CellSize = 10000;
 
+        /// <summary>True if drawing on the background thread failed: the window then draws on its own thread.</summary>
+        public static volatile bool BackgroundFailed;
+        private static bool _loggedFirst;
+
         public static void Render(Dictionary<(int, int), List<float[]>> cells, Rect world, double scale, int width, int height, double penWidth, Action<BitmapSource> done)
         {
             if (_thread == null)
@@ -47,9 +51,16 @@ namespace HaulDeck.Map
                 while (Queue.TryTake(out var newer)) { current.Done(null); current = newer; }
                 BitmapSource bmp = null;
                 try { bmp = Draw(current); }
-                catch (Exception ex) { Log.Write("Map drawing: " + ex.Message); }
+                catch (Exception ex) { Log.Write("Map drawing (background) failed: " + ex); BackgroundFailed = true; }
                 current.Done(bmp);
             }
+        }
+
+        /// <summary>Same drawing, right here (used on the window's thread as a fallback).</summary>
+        public static BitmapSource DrawNow(Dictionary<(int, int), List<float[]>> cells, Rect world, double scale, int width, int height, double penWidth)
+        {
+            try { return Draw(new Job { Cells = cells, World = world, Scale = scale, Width = width, Height = height, PenWidth = penWidth }); }
+            catch (Exception ex) { Log.Write("Map drawing (window) failed: " + ex); return null; }
         }
 
         private static BitmapSource Draw(Job j)
@@ -59,6 +70,7 @@ namespace HaulDeck.Map
             var scale = j.Scale;
             var minStep = 1.0 / scale;   // skip points closer than ~1 px
 
+            int figures = 0;
             var g = new StreamGeometry();
             using (var ctx = g.Open())
             {
@@ -70,6 +82,7 @@ namespace HaulDeck.Map
                         if (!j.Cells.TryGetValue((cx, cz), out var lines)) continue;
                         foreach (var l in lines)
                         {
+                            figures++;
                             double lx = l[0], lz = l[1];
                             ctx.BeginFigure(new Point((lx - world.Left) * scale, (lz - world.Top) * scale), false, false);
                             for (int i = 2; i < l.Length; i += 2)
@@ -84,6 +97,7 @@ namespace HaulDeck.Map
                     }
             }
             g.Freeze();
+            if (!_loggedFirst) { _loggedFirst = true; Log.Write($"Map drawing: first picture {j.Width}x{j.Height}, {figures} lines."); }
 
             var brush = new SolidColorBrush(Color.FromRgb(72, 78, 88));
             brush.Freeze();

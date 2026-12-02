@@ -340,21 +340,84 @@ namespace HaulDeck.Map
         {
             if (map == null) return null;
             var prep = new Prepared();
+            // The game stores roads as short pieces (often under 100 m). Join pieces that meet
+            // into long lines first, so simplifying for zoomed-out views keeps the whole road.
+            var chains = Chain(map.Roads.Where(l => l != null && l.Length >= 4).ToList());
+            chains.AddRange(map.Junctions.Where(l => l != null && l.Length >= 4));
+            int drawn = 0;
             foreach (var step in Prepared.Steps)
             {
                 var cells = new Dictionary<(int, int), List<float[]>>();
-                foreach (var line in map.Roads.Concat(map.Junctions))
+                foreach (var line in chains)
                 {
-                    if (line.Length < 4) continue;
                     var simple = step <= 0 ? line : Simplify(line, step);
                     if (simple == null) continue;
                     var key = ((int)Math.Floor(simple[0] / FullCellSize), (int)Math.Floor(simple[1] / FullCellSize));
                     if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<float[]>();
                     list.Add(simple);
+                    if (step <= 0) drawn++;
                 }
                 prep.Levels.Add(cells);
             }
+            Log.Write($"Full map prepared: {map.Roads.Count} road pieces -> {chains.Count} lines ({drawn} drawable).");
             return prep;
+        }
+
+        /// <summary>Joins road pieces whose ends meet (within 1 m) into longer lines.</summary>
+        private static List<float[]> Chain(List<float[]> pieces)
+        {
+            static (long, long) Key(float x, float z) => ((long)Math.Round(x), (long)Math.Round(z));
+            var byEnd = new Dictionary<(long, long), List<int>>();
+            void Add((long, long) k, int i) { if (!byEnd.TryGetValue(k, out var l)) byEnd[k] = l = new List<int>(2); l.Add(i); }
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var p = pieces[i];
+                Add(Key(p[0], p[1]), i);
+                Add(Key(p[p.Length - 2], p[p.Length - 1]), i);
+            }
+
+            var used = new bool[pieces.Count];
+            var result = new List<float[]>();
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                if (used[i]) continue;
+                used[i] = true;
+                var pts = new List<float>(pieces[i]);
+                Extend(pts, atEnd: true);
+                Extend(pts, atEnd: false);
+                result.Add(pts.ToArray());
+            }
+            return result;
+
+            // Keep adding the next unused piece that touches this end.
+            void Extend(List<float> pts, bool atEnd)
+            {
+                while (true)
+                {
+                    var k = atEnd ? Key(pts[pts.Count - 2], pts[pts.Count - 1]) : Key(pts[0], pts[1]);
+                    if (!byEnd.TryGetValue(k, out var cands)) return;
+                    int next = -1;
+                    foreach (var c in cands) if (!used[c]) { next = c; break; }
+                    if (next < 0) return;
+                    used[next] = true;
+                    var q = pieces[next];
+                    bool startsHere = Key(q[0], q[1]) == k;
+                    // Points of q moving away from the shared point (shared point left out).
+                    var add = new List<float>(q.Length);
+                    if (startsHere)
+                        for (int j = 2; j < q.Length; j += 2) { add.Add(q[j]); add.Add(q[j + 1]); }
+                    else
+                        for (int j = q.Length - 4; j >= 0; j -= 2) { add.Add(q[j]); add.Add(q[j + 1]); }
+                    if (atEnd) pts.AddRange(add);
+                    else
+                    {
+                        // Prepending: add's points run away from the shared point, so reverse them pairwise.
+                        var rev = new List<float>(add.Count);
+                        for (int j = add.Count - 2; j >= 0; j -= 2) { rev.Add(add[j]); rev.Add(add[j + 1]); }
+                        pts.InsertRange(0, rev);
+                    }
+                }
+            }
         }
 
         /// <summary>Keep points at least <paramref name="step"/> apart (always the ends). Tiny bits vanish.</summary>
@@ -371,7 +434,7 @@ namespace HaulDeck.Map
                 outPts.Add(l[i]); outPts.Add(l[i + 1]);
                 lx = l[i]; lz = l[i + 1];
             }
-            if (total < step * 0.3) return null;   // shorter than a pixel or so at this zoom
+            // Never drop a road: even a short one is still a dot or a dash on screen.
             return outPts.ToArray();
         }
 
@@ -421,6 +484,8 @@ namespace HaulDeck.Map
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _renderPending = false;
+                    if (bmp == null && LayerRenderer.BackgroundFailed)
+                        bmp = LayerRenderer.DrawNow(cells, world, scale, pw, ph, width);   // fallback: draw here
                     if (bmp != null)
                     {
                         _layer = bmp;
