@@ -136,8 +136,12 @@ namespace HaulDeck.Map
                 _fullMapDirty = false;
                 _fullMapGame = s.Game;
                 var game = s.Game;
-                System.Threading.Tasks.Task.Run(() => FullMap.Load(FullMap.FileFor(game)))
-                    .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => { _view.SetFullMap(t.Result); UpdateEmpty(); })));
+                System.Threading.Tasks.Task.Run(() => { var m = FullMap.Load(FullMap.FileFor(game)); return (m, MapView.Prepare(m)); })
+                    .ContinueWith(t =>
+                    {
+                        if (t.IsFaulted) { Log.Write("Full map: " + t.Exception?.GetBaseException().Message); return; }
+                        Dispatcher.BeginInvoke(new Action(() => { _view.SetFullMap(t.Result.m, t.Result.Item2); UpdateEmpty(); }));
+                    });
             }
             if (_store != null && _store.Version != _storeVersion)
             {
@@ -251,13 +255,11 @@ namespace HaulDeck.Map
 
         // Full map from the game files, drawn into a picture that's only redrawn when needed.
         private FullMap _full;
-        private Dictionary<(int, int), List<float[]>> _fullCells;
         private const double FullCellSize = 10000;   // metres
-        private RenderTargetBitmap _layer;
+        private BitmapSource _layer;
         private Rect _layerWorld;          // the part of the world the picture covers
         private double _layerScale;
         private DispatcherTimer _layerTimer;
-        private bool _rebuildQueued;
         public bool HasFullMap => _full != null && _full.Roads.Count > 0;
         private StreamGeometry _roadGeometry;
         private TruckState _truck;
@@ -324,19 +326,65 @@ namespace HaulDeck.Map
             };
         }
 
-        public void SetFullMap(FullMap map)
+        // ---------- full map: simplified copies for zooming out, drawn on a background thread ----------
+
+        /// <summary>Roads split into 10 km squares, at several levels of detail.</summary>
+        public sealed class Prepared
         {
-            _full = map;
-            _fullCells = new Dictionary<(int, int), List<float[]>>();
-            if (map != null)
+            public static readonly double[] Steps = { 0, 30, 120, 500, 2000 };   // metres between kept points
+            public readonly List<Dictionary<(int, int), List<float[]>>> Levels = new List<Dictionary<(int, int), List<float[]>>>();
+        }
+
+        /// <summary>Heavy work, done off the window's thread.</summary>
+        public static Prepared Prepare(FullMap map)
+        {
+            if (map == null) return null;
+            var prep = new Prepared();
+            foreach (var step in Prepared.Steps)
+            {
+                var cells = new Dictionary<(int, int), List<float[]>>();
                 foreach (var line in map.Roads.Concat(map.Junctions))
                 {
                     if (line.Length < 4) continue;
-                    var key = ((int)Math.Floor(line[0] / FullCellSize), (int)Math.Floor(line[1] / FullCellSize));
-                    if (!_fullCells.TryGetValue(key, out var list)) _fullCells[key] = list = new List<float[]>();
-                    list.Add(line);
+                    var simple = step <= 0 ? line : Simplify(line, step);
+                    if (simple == null) continue;
+                    var key = ((int)Math.Floor(simple[0] / FullCellSize), (int)Math.Floor(simple[1] / FullCellSize));
+                    if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<float[]>();
+                    list.Add(simple);
                 }
+                prep.Levels.Add(cells);
+            }
+            return prep;
+        }
+
+        /// <summary>Keep points at least <paramref name="step"/> apart (always the ends). Tiny bits vanish.</summary>
+        private static float[] Simplify(float[] l, double step)
+        {
+            var outPts = new List<float> { l[0], l[1] };
+            double lx = l[0], lz = l[1], total = 0;
+            for (int i = 2; i < l.Length; i += 2)
+            {
+                double d = Math.Abs(l[i] - lx) + Math.Abs(l[i + 1] - lz);
+                total += d;
+                bool last = i + 2 >= l.Length;
+                if (d < step && !last) continue;
+                outPts.Add(l[i]); outPts.Add(l[i + 1]);
+                lx = l[i]; lz = l[i + 1];
+            }
+            if (total < step * 0.3) return null;   // shorter than a pixel or so at this zoom
+            return outPts.ToArray();
+        }
+
+        private Prepared _prepared;
+        private bool _renderPending;
+        private (Rect World, double Scale, int Level)? _wanted;
+
+        public void SetFullMap(FullMap map, Prepared prepared)
+        {
+            _full = map;
+            _prepared = prepared;
             _layer = null;
+            _wanted = null;
             if (map != null && map.Roads.Count > 0 && _truck == null && !_centred && map.Cities.Count > 0)
             {
                 _cx = map.Cities.Average(c => c.X); _cz = map.Cities.Average(c => c.Z); _scale = 0.004;
@@ -344,75 +392,62 @@ namespace HaulDeck.Map
             InvalidateVisual();
         }
 
-        /// <summary>Draw the full map for the current view into a picture (a bit bigger than the screen).</summary>
-        private void RebuildLayer()
+        /// <summary>Ask the background thread for a new picture of the current view (latest request wins).</summary>
+        private void RequestLayer()
         {
-            _layer = null;
-            if (_fullCells == null || _fullCells.Count == 0 || ActualWidth < 10 || ActualHeight < 10) return;
-
+            if (_prepared == null || ActualWidth < 10 || ActualHeight < 10) return;
             int pw = (int)Math.Min(ActualWidth * 2, 4096), ph = (int)Math.Min(ActualHeight * 2, 4096);
             var world = new Rect(_cx - pw / 2.0 / _scale, _cz - ph / 2.0 / _scale, pw / _scale, ph / _scale);
-            var minStep = 1.5 / _scale;   // skip points closer than ~1.5 px: much faster when zoomed out
-
-            var g = new StreamGeometry();
-            using (var ctx = g.Open())
-            {
-                int x0 = (int)Math.Floor(world.Left / FullCellSize) - 1, x1 = (int)Math.Floor(world.Right / FullCellSize) + 1;
-                int z0 = (int)Math.Floor(world.Top / FullCellSize) - 1, z1 = (int)Math.Floor(world.Bottom / FullCellSize) + 1;
-                for (int cx = x0; cx <= x1; cx++)
-                    for (int cz = z0; cz <= z1; cz++)
-                    {
-                        if (!_fullCells.TryGetValue((cx, cz), out var lines)) continue;
-                        foreach (var l in lines)
-                        {
-                            double lx = l[0], lz = l[1];
-                            ctx.BeginFigure(new Point((lx - world.Left) * _scale, (lz - world.Top) * _scale), false, false);
-                            for (int i = 2; i < l.Length; i += 2)
-                            {
-                                double x = l[i], z = l[i + 1];
-                                bool last = i + 2 >= l.Length;
-                                if (!last && Math.Abs(x - lx) + Math.Abs(z - lz) < minStep) continue;
-                                ctx.LineTo(new Point((x - world.Left) * _scale, (z - world.Top) * _scale), true, false);
-                                lx = x; lz = z;
-                            }
-                        }
-                    }
-            }
-            g.Freeze();
-
-            var width = Math.Clamp(1 + _scale * 5, 1, 9);
-            var pen = new Pen(FullRoadBrush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen()) dc.DrawGeometry(null, pen, g);
-            var bmp = new RenderTargetBitmap(pw, ph, 96, 96, PixelFormats.Pbgra32);
-            bmp.Render(visual);
-            bmp.Freeze();
-            _layer = bmp;
-            _layerWorld = world;
-            _layerScale = _scale;
+            var metresPerPixel = 1 / _scale;
+            int level = 0;
+            for (int i = Prepared.Steps.Length - 1; i >= 0; i--)
+                if (Prepared.Steps[i] <= metresPerPixel * 2) { level = i; break; }
+            _wanted = (world, _scale, level);
+            if (_renderPending) return;   // it picks up _wanted when the current one finishes
+            StartRender();
         }
 
-        /// <summary>Redraw the picture soon (after zooming stops), or now if the view left it.</summary>
+        private void StartRender()
+        {
+            if (_wanted == null || _prepared == null) return;
+            var (world, scale, level) = _wanted.Value;
+            _wanted = null;
+            _renderPending = true;
+            var cells = _prepared.Levels[level];
+            int pw = (int)Math.Round(world.Width * scale), ph = (int)Math.Round(world.Height * scale);
+            var width = Math.Clamp(1 + scale * 5, 1, 9);
+            LayerRenderer.Render(cells, world, scale, pw, ph, width, bmp =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _renderPending = false;
+                    if (bmp != null)
+                    {
+                        _layer = bmp;
+                        _layerWorld = world;
+                        _layerScale = scale;
+                        InvalidateVisual();
+                    }
+                    if (_wanted != null) StartRender();
+                }));
+            });
+        }
+
+        /// <summary>Does the picture still cover the view at about the right zoom? If not, ask for a new one.</summary>
         private void CheckLayer()
         {
-            if (_fullCells == null || _fullCells.Count == 0) return;
+            if (_prepared == null) return;
             var view = new Rect(_cx - ActualWidth / 2 / _scale, _cz - ActualHeight / 2 / _scale, ActualWidth / _scale, ActualHeight / _scale);
             bool outside = _layer == null || !_layerWorld.Contains(view);
             bool zoomed = _layer != null && Math.Abs(_layerScale - _scale) / _scale > 0.01;
-            if (outside && (_layer == null || !zoomed))
+            if (outside) { RequestLayer(); return; }
+            if (zoomed)
             {
-                // Redraw right after this frame (not inside it).
-                if (_rebuildQueued) return;
-                _rebuildQueued = true;
-                Dispatcher.BeginInvoke(new Action(() => { _rebuildQueued = false; RebuildLayer(); InvalidateVisual(); }), DispatcherPriority.Background);
-                return;
-            }
-            if (outside || zoomed)
-            {
+                // Wait until zooming stops; until then the old picture is stretched.
                 if (_layerTimer == null)
                 {
-                    _layerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-                    _layerTimer.Tick += (_, __) => { _layerTimer.Stop(); RebuildLayer(); InvalidateVisual(); };
+                    _layerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+                    _layerTimer.Tick += (_, __) => { _layerTimer.Stop(); RequestLayer(); };
                 }
                 _layerTimer.Stop();
                 _layerTimer.Start();
