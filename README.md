@@ -2,71 +2,94 @@
 
 Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator** from a stream deck, even when the game runs on a different PC than the deck. That PC can be a desktop, a laptop or a handheld.
 
-* Deck buttons light up to show what the truck is actually doing: lights, parking brake, trailer attached, and so on.
-* Presses go straight into the game through SCS's official input SDK. No faked key presses, and the game doesn't need to be the focused window.
-* **Presets:** build your own routines in the app from taps, holds, waits and "only if" conditions. A preset can repeat until pressed again (like a siren made from both horns) or run on a dial (a cruise speed dial, for example). **Create** puts it on your deck.
-* The two PCs connect over your home network, Wi-Fi or wired. You choose which connection to use, or leave it on Automatic.
-* It's built only on official SDKs: the SCS Telemetry/Input SDK and the deck makers' plugin SDKs.
+**[Download HaulDeck](https://zck222142-dev.github.io/HaulDeck/)** · Free and open source (MIT)
 
-> **Status: early development.** Not ready for players yet. See the roadmap below.
+> **Public beta.** Everything below works, but expect a few rough edges. Features marked *preview* are newer and less tested. If something goes wrong, please [open an issue](https://github.com/zck222142-dev/HaulDeck/issues).
+
+## What it does
+
+* **Deck keys light up** to show what the truck is actually doing: lights, parking brake, cruise, trailer attached and more.
+* **Presses go straight into the game** through SCS's official input SDK. No faked key presses, and the game doesn't need to be the focused window. Engine, horns, suspension and the trailer brake work while you hold the key.
+* **Two PCs, one network.** The game PC and the deck PC connect over your home network, Wi-Fi or wired. You choose which connection to use, or leave it on Automatic.
+* **Layouts:** Essentials, Full Cockpit, Heavy Haul, or your own. HaulDeck puts them on your deck for you.
+* **Presets:** build your own routines from taps, holds, waits and "only if" conditions. A preset can repeat until pressed again (like a siren made from both horns) or run on a dial (a cruise speed dial, for example).
+* **Live map:** a map window on the deck PC that follows your truck, with your speed, the speed limit, your job and the GPS distance left. **Build full map** on the game PC reads every road and city from your own game files (including the map DLCs you own), and the roads you've driven are highlighted on top.
+* **Music and PC sound:** play/pause, skip, PC volume and a volume dial for one app you choose on the deck PC (any app that plays sound, such as a browser or a music player).
+* **Phone as a deck** *(preview)*: open a page on your phone (same Wi-Fi) and get big touch buttons for your layout. Nothing to install on the phone.
+* **One-press updates** from inside the app.
+
+### Supported decks
+
+| Deck | Status |
+|---|---|
+| Razer Stream Controller / Loupedeck (Loupedeck software 6.x) | Supported |
+| Elgato Stream Deck (Stream Deck software 6.4+, incl. Stream Deck +) | Preview |
+| Your phone (any modern browser) | Preview |
+
+## Install
+
+You need Windows 10 or 11 on both PCs, and ETS2 or ATS (Steam version, kept up to date).
+
+1. Download **HaulDeck.exe** from the **[HaulDeck page](https://zck222142-dev.github.io/HaulDeck/)** and run it on **both** PCs. It installs itself, so there's no separate installer.
+   * Windows may show "Windows protected your PC" because HaulDeck isn't code-signed. Click **More info → Run anyway**.
+2. **Game PC:** choose **Host**, then ETS2 or ATS. HaulDeck installs the game plugin for you. The game asks once about "advanced SDK features" when it starts: choose **OK**.
+3. **Deck PC:** choose **Client**, then your deck (or press **Auto-detect**).
+4. The two PCs find each other on your network. Type the pairing code shown on the game PC. If they don't find each other, press **Allow HaulDeck through Windows Firewall** on both PCs, or type the address shown on the game PC.
+5. Pick a layout. Then, on the deck PC, open **Settings → Deck plugin** and press **Install**.
+
+Using one PC for both the game and the deck? Choose **Host** and use your phone, or open an issue: single-PC mode is on the roadmap.
+
+## Using it
+
+Both PCs have two tabs:
+
+* **Home:** what you use while driving. On the deck PC: a **Truck** panel (status, speed and buttons for your layout), a **Music** panel and a **Map** panel (either can be hidden). On the game PC: game and deck status, plus **Full map**.
+* **Settings:** layout and presets, recent presses (handy when a key doesn't seem to work), the deck plugin, music on the deck, map settings, phone, network connection and updates.
+
+### Good to know
+
+* **Game plugin waiting:** if HaulDeck updates while the game is running, the new game plugin is used the next time you start the game.
+* **Full map** takes 5 to 15 minutes to build and needs a few GB of free disk space for a moment. Build it again after a game update or a new map DLC (HaulDeck tells you when). It uses SCS's official unpacking tool, downloaded from SCS. Nothing from the game is shipped with HaulDeck or uploaded anywhere.
+* **Network ports** (local network only): 47800 (PCs talking), 47802 (finding each other), 47805 (phone page). On each PC itself: 47801 (game plugin) and 47803 (deck plugin).
+* **Uninstall:** Windows Settings → **Apps → Installed apps → HaulDeck → Uninstall**. You can also delete `hauldeck.dll` from the game's `bin/win_x64/plugins` folder.
 
 ## How it fits together
 
 ```
  Game PC (Host)                                   Deck PC (Client)
-┌───────────────────────────────┐   LAN (Wi-Fi)  ┌───────────────────────────────┐
-│ ETS2 / ATS                    │                │ HaulDeck app (Client mode)     │
+┌───────────────────────────────┐   Wi-Fi or     ┌───────────────────────────────┐
+│ ETS2 / ATS                    │   wired LAN    │ HaulDeck app (Client)          │
 │  └─ hauldeck.dll (game plugin)│                │  └─ deck plugin (Loupedeck,    │
 │       telemetry + input device│                │     Razer or Elgato)           │
 │       ▲ localhost             │                │                                │
-│ HaulDeck app (Host mode) ◄────┼────────────────┼──► (Wi-Fi or wired)            │
+│ HaulDeck app (Host) ◄─────────┼────────────────┼──►                             │
 └───────────────────────────────┘                └───────────────────────────────┘
 ```
 
-* **`src/GamePlugin`**: C++ plugin that ETS2/ATS loads. It reads telemetry, registers a "HaulDeck" input device, and talks to the Host app on `127.0.0.1:47801`.
-* **HaulDeck app**: a single installer. On first run it asks whether this PC is the **Host** (game) or the **Client** (deck), then walks you through setup.
-* **`src/DeckPlugin`**: the Loupedeck / Razer Stream Controller plugin. GitHub builds it with each release, and **Install deck plugin** in the app downloads it. Nothing else is needed on the deck PC. (Building it on your own PC is still there as an advanced option, and needs the free .NET 8 SDK.)
-* **`src/ElgatoPlugin`**: the Elgato Stream Deck plugin (preview). Plain Node.js with no extra packages. **Install Stream Deck plugin** in the app downloads it, and the Stream Deck software installs it.
+* **`src/GamePlugin`**: C++ plugin that ETS2/ATS loads. It reads telemetry, registers a "HaulDeck" input device, and talks to the HaulDeck app on `127.0.0.1:47801`.
+* **`src/HaulDeck.App`**: the Windows app (WPF, .NET 8). Setup wizard, networking, layouts, presets, map, phone page and updates.
+* **`src/HaulCore`**: shared map code: reading the game's map files and building the road network.
+* **`src/DeckPlugin`**: the Loupedeck / Razer Stream Controller plugin (Logi Actions SDK). Built by GitHub with each release.
+* **`src/ElgatoPlugin`**: the Elgato Stream Deck plugin. Plain Node.js with no extra packages.
 
-## Optional extras
-
-* **Live map:** a map window on the deck PC that follows your truck. It learns as you drive: the game only reports where the truck is, so HaulDeck draws and saves every road you drive, and adds cities as you pick up and deliver jobs. It also shows your speed, the speed limit, your job and the GPS distance left.
-* **Full map (optional):** on the game PC, **Build full map** reads every road and city from your own game files, including the map DLCs you own, using SCS's official unpacking tool (scs_packer). The deck PC gets a copy and draws all roads dimmed, with the roads you've driven highlighted. Nothing from the game is published or shipped with HaulDeck. Map files are read with HaulDeck's own code, written from public notes on the format.
-* **Phone as a deck (preview):** turn on **Settings → Phone as a deck** on either PC, open the address it shows in your phone's browser (same Wi-Fi), and type the pairing code. Your phone gets big touch buttons for your layout, with held buttons working like on a deck. "Add to Home Screen" makes it open like an app. No app store and nothing to install on the phone.
-* **Deck PC sound and media keys:** play/pause, next and previous, PC volume, and a volume dial for one app you choose on the deck PC (any app that plays sound, such as your browser or a music player).
-
-## The app
-
-Both PCs have two tabs:
-
-* **Home:** what you use while driving. On the deck PC: a **Truck** panel (status, speed and test buttons for your layout), a **Music** panel and a **Map** panel (either can be hidden in Settings). On the game PC: game and deck PC status, plus **Full map**.
-* **Settings:** layout and presets, recent presses, the deck plugin, the phone, network connection, updates.
-
-## Install (once released)
-
-1. Download the installer from the **[HaulDeck page](https://zck222142-dev.github.io/HaulDeck/)** and run it on **both** PCs.
-2. **Host:** choose ETS2 or ATS. HaulDeck installs the game plugin for you.
-3. **Client:** choose your deck, or press **Auto-detect**.
-4. The two PCs find each other on your network, Wi-Fi or wired. Type the pairing code shown on the game PC.
-5. Pick a layout (**Essentials**, **Full Cockpit**, **Heavy Haul**) or **Custom setup**. It's applied to your deck automatically.
+HaulDeck uses only official SDKs and tools from SCS, Logitech/Loupedeck and Elgato, plus its own code. The map file reader was written from public notes on the format.
 
 ## Roadmap
 
-- [x] Repo, automatic builds
-- [x] Game plugin: telemetry, input device, local bridge
-- [x] HaulDeck app: Host/Client setup wizard, LAN discovery, pairing, one-press updates
-- [x] Razer Stream Controller / Loupedeck plugin (built on the deck PC with one button in the app)
-- [x] Three premade layouts + custom (test pad)
-- [x] Layouts on the deck: one "HaulDeck Layout" key opens your chosen layout and follows changes made in the app
-- [x] Preset editor: keys and dials, repeat on/off, conditions, starter templates
-- [x] Deck plugin ready-made with each release (no SDK needed on the deck PC)
-- [x] Extras: media keys, PC volume and a per-app volume dial on the deck PC
-- [x] Live map that learns the roads as you drive
-- [x] Elgato Stream Deck plugin (preview)
+- [x] Game plugin, Host/Client app, discovery, pairing, one-press updates
+- [x] Razer Stream Controller / Loupedeck plugin, ready-made with each release
+- [x] Layouts, custom layouts and the preset editor (keys and dials)
+- [x] Media keys, PC volume and a per-app volume dial
+- [x] Live map, plus the full map from your own game files
+- [x] Home / Settings app layout
+- [ ] Elgato Stream Deck: out of preview after more testing
+- [ ] Phone: QR code pairing, keep the screen awake
+- [ ] Single-PC mode (game and deck on the same PC)
+- [ ] Map: proper junction shapes, companies and garages
 
 ## Releasing a new version
 
-1. Change the number in the `VERSION` file (for example `0.1.0` → `0.2.0`).
+1. Change the number in the `VERSION` file (for example `0.9.0` → `0.9.1`).
 2. Push to `main`.
 
 GitHub builds everything and publishes the release. Every installed copy of HaulDeck then shows an **Update now** button.
@@ -75,15 +98,15 @@ GitHub builds everything and publishes the release. Every installed copy of Haul
 
 GitHub Actions builds everything on every push (see the **Actions** tab), so you only need this to work on the code.
 
-**Game plugin:** needs Visual Studio with *Desktop development with C++*, plus the [official SCS SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry):
+* **App:** .NET 8 SDK. `dotnet publish src/HaulDeck.App -c Release -r win-x64`
+* **Game plugin:** Visual Studio with *Desktop development with C++*, plus the [official SCS SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry):
 
-```
-cmake -S src/GamePlugin -B build/plugin -A x64 -DSCS_SDK_INCLUDE=<path-to-sdk>/include
-cmake --build build/plugin --config Release
-```
-
-Copy `build/plugin/Release/hauldeck.dll` to `<game folder>/bin/win_x64/plugins/`.
+  ```
+  cmake -S src/GamePlugin -B build/plugin -A x64 -DSCS_SDK_INCLUDE=<path-to-sdk>/include
+  cmake --build build/plugin --config Release
+  ```
+* **Deck plugins:** see `ci/build-deck-plugin.ps1` (Loupedeck) and the `elgato-plugin` job in `.github/workflows/build.yml`.
 
 ## Credits
 
-Uses the SCS Software Telemetry/Input SDK, which is downloaded at build time and not redistributed in this repo. HaulDeck isn't affiliated with SCS Software, Razer, Logitech/Loupedeck or Elgato.
+Uses the SCS Software Telemetry/Input SDK and scs_packer, which are downloaded at build or run time and not redistributed in this repo. HaulDeck is a fan project and isn't affiliated with SCS Software, Razer, Logitech/Loupedeck or Elgato. Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software.

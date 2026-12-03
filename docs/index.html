@@ -65,14 +65,14 @@
 <body>
 <header>
   <div class="wrap">
-    <span class="badge">Early development</span>
+    <span class="badge">Public beta</span>
     <h1>Haul<span>Deck</span></h1>
     <p class="lede">Run your truck from a stream deck. Lights, brakes, cruise, trailer and suspension, with live status, even when the game runs on a different PC.</p>
     <div class="cta">
       <a class="btn btn-primary" id="download" href="https://github.com/zck222142-dev/HaulDeck/releases/latest" aria-disabled="true">Download for Windows</a>
       <a class="btn btn-ghost" href="https://github.com/zck222142-dev/HaulDeck">View on GitHub</a>
     </div>
-    <p class="note" id="release-note">First release coming soon.</p>
+    <p class="note" id="release-note">Free for Windows 10 and 11. Install it on both PCs.</p>
 
     <div class="deck" aria-hidden="true">
       <div class="key speed">62<small>mph</small></div>
@@ -107,8 +107,10 @@
       <div><h3>Straight into the game</h3><p>Uses SCS's official input SDK. No faked key presses, and the game doesn't need focus.</p></div>
       <div><h3>Game PC and deck PC can be different</h3><p>Play on a desktop, laptop or handheld. The deck can be plugged into any other PC on your network.</p></div>
       <div><h3>Wi-Fi or wired</h3><p>Works over your home network. Pick the connection to use, or leave it on Automatic.</p></div>
-      <div><h3>Supported decks</h3><p>Razer Stream Controller and Loupedeck. Elgato Stream Deck in preview.</p></div>
-      <div><h3>A map that learns</h3><p>A live map on the deck PC follows your truck and draws every road you drive, adding cities as you do jobs.</p></div>
+      <div><h3>Supported decks</h3><p>Razer Stream Controller and Loupedeck. Elgato Stream Deck (incl. Stream Deck +) in preview.</p></div>
+      <div><h3>Live map</h3><p>A map on the deck PC follows your truck, with speed limit, job and GPS distance. Build the full map from your own game files and see every road, with the ones you've driven highlighted.</p></div>
+      <div><h3>Presets</h3><p>Build routines from taps, holds and waits: a siren from both horns, a start-up sequence, a cruise speed dial.</p></div>
+      <div><h3>Phone as a deck</h3><p>Preview: open a page on your phone and get big touch buttons for your layout. Nothing to install on the phone.</p></div>
       <div><h3>Media keys and volume</h3><p>Play/pause, skip and volume for the deck PC, including a dial for one app you choose.</p></div>
       <div><h3>Free and open source</h3><p>MIT licensed and built on official SDKs only.</p></div>
     </div>
@@ -132,7 +134,8 @@
       btn.removeAttribute("aria-disabled");
       btn.href = "https://github.com/zck222142-dev/HaulDeck/releases/latest/download/HaulDeck.exe";
       btn.textContent = "Download " + rel.tag_name;
-      document.getElementById("release-note").textContent = "Latest release: " + rel.tag_name;
+      document.getElementById("release-note").innerHTML = "Latest release: " + rel.tag_name +
+        ". Windows may say it protected your PC: click <b>More info → Run anyway</b>.";
     })
     .catch(() => {});
 </script>

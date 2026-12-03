@@ -164,4 +164,5 @@ jobs:
             dist/hauldeck-game-plugin/hauldeck.dll
             dist/hauldeck-deck-plugin/HaulDeck.lplug4
             dist/hauldeck-elgato-plugin/HaulDeck.streamDeckPlugin
+          body_path: .github/RELEASE_NOTES.md
           generate_release_notes: true
