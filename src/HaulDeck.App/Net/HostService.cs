@@ -257,9 +257,9 @@ namespace HaulDeck.Net
 
         private static void SendFullMapInfo(LineConnection conn)
         {
-            var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
-            var path = HaulDeck.Map.FullMap.FileFor(game);
-            var id = HaulDeck.Map.FullMap.ReadId(path);
+            var game = HaulCore.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
+            var path = HaulCore.Map.FullMap.FileFor(game);
+            var id = HaulCore.Map.FullMap.ReadId(path);
             if (id == null) return;
             conn.Send(new { type = "fullmap", game, id, size = new System.IO.FileInfo(path).Length });
         }
@@ -271,9 +271,9 @@ namespace HaulDeck.Net
             if (Interlocked.Exchange(ref _sendingMap, 1) == 1) return;   // already sending
             try
             {
-                var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
-                var path = HaulDeck.Map.FullMap.FileFor(game);
-                var id = HaulDeck.Map.FullMap.ReadId(path);
+                var game = HaulCore.Map.FullMapBuilder.TelemetryGame(Settings.Current.Game);
+                var path = HaulCore.Map.FullMap.FileFor(game);
+                var id = HaulCore.Map.FullMap.ReadId(path);
                 if (id == null) return;
                 var bytes = await System.IO.File.ReadAllBytesAsync(path).ConfigureAwait(false);
                 const int chunk = 48 * 1024;

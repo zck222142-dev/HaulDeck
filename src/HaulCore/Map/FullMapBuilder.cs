@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace HaulDeck.Map
+namespace HaulCore.Map
 {
     /// <summary>
     /// Builds the full road map from the game's own files, on the game PC.
@@ -32,8 +32,8 @@ namespace HaulDeck.Map
             public double Fraction;    // 0..1
         }
 
-        private static string ToolsDir => Dir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaulDeck", "tools"));
-        private static string WorkDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaulDeck", "mapbuild");
+        private static string ToolsDir => Dir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), CoreConfig.AppFolderName, "tools"));
+        private static string WorkDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), CoreConfig.AppFolderName, "mapbuild");
         private static string Dir(string p) { Directory.CreateDirectory(p); return p; }
 
         /// <summary>Telemetry game id ("eut2" / "ats") for HaulDeck's game setting ("ets2" / "ats").</summary>
@@ -63,7 +63,9 @@ namespace HaulDeck.Map
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..16];
         }
 
-        public static async Task<FullMap> BuildAsync(string gameFolder, string settingGame, Action<Progress> report, Action<string> log, CancellationToken ct)
+        /// <param name="withRoadNet">Also build the lane-level road network (2nd|Seat) and save it next to the map.</param>
+        public static async Task<FullMap> BuildAsync(string gameFolder, string settingGame, Action<Progress> report, Action<string> log, CancellationToken ct,
+                                                     bool withRoadNet = false)
         {
             var progress = new Progress();
             void Say(string text, double f) { progress.Text = text; progress.Fraction = f; report?.Invoke(progress); log?.Invoke(text); }
@@ -77,6 +79,7 @@ namespace HaulDeck.Map
             log?.Invoke("Archives: " + string.Join(", ", archives.Select(Path.GetFileName)));
             var sectors = new Dictionary<string, SectorData>(StringComparer.OrdinalIgnoreCase);   // last one wins
             var cityNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var roadLooks = new Dictionary<string, RoadLook>(StringComparer.OrdinalIgnoreCase);   // later archives win
             if (Directory.Exists(WorkDir)) TryDelete(WorkDir);
 
             for (int a = 0; a < archives.Count; a++)
@@ -101,6 +104,7 @@ namespace HaulDeck.Map
                     var ok = await RunPackerAsync(packer, archive, outDir, log, ct).ConfigureAwait(false);
                     if (!ok) { log?.Invoke($"  {name}: unpacking failed, skipped."); continue; }
                     ReadArchiveFolder(outDir, name, sectors, cityNames, log);
+                    if (withRoadNet) RoadNetBuilder.ReadRoadLooks(outDir, name, roadLooks, log);
                 }
                 finally
                 {
@@ -110,10 +114,22 @@ namespace HaulDeck.Map
 
             // 3. Turn sectors into lines
             Say("Drawing the roads…", 0.92);
+            RoadNet net = null;
+            if (withRoadNet)
+            {
+                Say("Working out the lanes…", 0.9);
+                net = RoadNetBuilder.Build(sectors, roadLooks, log);   // before Assemble, which frees node lists
+            }
             var map = Assemble(sectors, cityNames, log);
             map.Game = TelemetryGame(settingGame);
             map.Id = Fingerprint(gameFolder);
             map.Save(FullMap.FileFor(map.Game));
+            if (net != null)
+            {
+                net.Game = map.Game;
+                net.Id = map.Id;
+                net.Save(RoadNet.FileFor(net.Game));
+            }
             TryDelete(WorkDir);
             Say($"Done: {map.Roads.Count:N0} roads, {map.Cities.Count} cities.", 1);
             return map;
@@ -130,7 +146,7 @@ namespace HaulDeck.Map
             var zip = Path.Combine(ToolsDir, "scs_packer.zip");
             using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
             {
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("HaulDeck/" + AppInfo.Version.ToString(3));
+                http.DefaultRequestHeaders.UserAgent.ParseAdd(CoreConfig.UserAgent);
                 var bytes = await http.GetByteArrayAsync(PackerUrl, ct).ConfigureAwait(false);
                 await File.WriteAllBytesAsync(zip, bytes, ct).ConfigureAwait(false);
             }
@@ -298,7 +314,7 @@ namespace HaulDeck.Map
             return map;
         }
 
-        private static bool TryEnds(ulong road, Dictionary<ulong, List<ulong>> forwardOf, Dictionary<ulong, List<ulong>> backwardOf,
+        internal static bool TryEnds(ulong road, Dictionary<ulong, List<ulong>> forwardOf, Dictionary<ulong, List<ulong>> backwardOf,
                                     Dictionary<ulong, MapNode> nodes, out MapNode a, out MapNode b)
         {
             a = b = default;
@@ -311,7 +327,7 @@ namespace HaulDeck.Map
         }
 
         /// <summary>0 = (x, y, z, w), 1 = (w, x, y, z), -1 = draw straight lines.</summary>
-        private static int PickQuaternionOrder(List<ulong> roads, Dictionary<ulong, List<ulong>> forwardOf, Dictionary<ulong, List<ulong>> backwardOf,
+        internal static int PickQuaternionOrder(List<ulong> roads, Dictionary<ulong, List<ulong>> forwardOf, Dictionary<ulong, List<ulong>> backwardOf,
                                                Dictionary<ulong, MapNode> nodes, Action<string> log)
         {
             double[] score = new double[2];
@@ -337,7 +353,7 @@ namespace HaulDeck.Map
         }
 
         /// <summary>The node's forward direction: (0, 0, -1) rotated by its quaternion.</summary>
-        private static (double X, double Y, double Z) Forward(MapNode n, int order)
+        internal static (double X, double Y, double Z) Forward(MapNode n, int order)
         {
             double w, x, y, z;
             if (order == 0) { x = n.Q0; y = n.Q1; z = n.Q2; w = n.Q3; }
@@ -351,7 +367,7 @@ namespace HaulDeck.Map
         }
 
         /// <summary>The road between two nodes: a Hermite curve (tangents = node direction × distance).</summary>
-        private static float[] Curve(MapNode a, MapNode b, int order)
+        internal static float[] Curve(MapNode a, MapNode b, int order)
         {
             double dx = b.X - a.X, dz = b.Z - a.Z, d = Math.Sqrt(dx * dx + dz * dz);
             if (order < 0 || d < 1) return new[] { (float)a.X, (float)a.Z, (float)b.X, (float)b.Z };
@@ -375,7 +391,7 @@ namespace HaulDeck.Map
         private static string Pretty(string unit) =>
             string.Join(" ", unit.Split('_', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
 
-        private static void Add(Dictionary<ulong, List<ulong>> d, ulong key, ulong value)
+        internal static void Add(Dictionary<ulong, List<ulong>> d, ulong key, ulong value)
         {
             if (!d.TryGetValue(key, out var l)) d[key] = l = new List<ulong>(2);
             l.Add(value);
@@ -384,7 +400,7 @@ namespace HaulDeck.Map
         private static void TryDelete(string dir)
         {
             try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
-            catch (Exception ex) { Log.Write("Couldn't delete " + dir + ": " + ex.Message); }
+            catch (Exception ex) { CoreConfig.Log("Couldn't delete " + dir + ": " + ex.Message); }
         }
     }
 }

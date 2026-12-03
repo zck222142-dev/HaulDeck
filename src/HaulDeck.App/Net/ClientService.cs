@@ -211,7 +211,7 @@ namespace HaulDeck.Net
                             {
                                 var game = LineConnection.Str(doc, "game") ?? "";
                                 var id = LineConnection.Str(doc, "id") ?? "";
-                                var have = HaulDeck.Map.FullMap.ReadId(HaulDeck.Map.FullMap.FileFor(game));
+                                var have = HaulCore.Map.FullMap.ReadId(HaulCore.Map.FullMap.FileFor(game));
                                 if (have != id)
                                 {
                                     _mapDownload = new System.IO.MemoryStream();
@@ -235,7 +235,7 @@ namespace HaulDeck.Net
                                 if (index + 1 >= count)
                                 {
                                     var game = LineConnection.Str(doc, "game") ?? "";
-                                    var path = HaulDeck.Map.FullMap.FileFor(game);
+                                    var path = HaulCore.Map.FullMap.FileFor(game);
                                     System.IO.File.WriteAllBytes(path + ".download", _mapDownload.ToArray());
                                     System.IO.File.Move(path + ".download", path, overwrite: true);
                                     _mapDownload = null;

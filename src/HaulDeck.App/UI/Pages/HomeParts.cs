@@ -223,7 +223,7 @@ namespace HaulDeck.UI.Pages
                 var game = c?.LastState?.Game;
                 var parts = new List<string>();
                 if (!string.IsNullOrEmpty(c?.FullMapStatus) && c.FullMapStatus != "Full map ready") parts.Add(c.FullMapStatus);
-                else if (!string.IsNullOrEmpty(game) && HaulDeck.Map.FullMap.ReadId(HaulDeck.Map.FullMap.FileFor(game)) != null) parts.Add("Full map ready.");
+                else if (!string.IsNullOrEmpty(game) && HaulCore.Map.FullMap.ReadId(HaulCore.Map.FullMap.FileFor(game)) != null) parts.Add("Full map ready.");
                 else parts.Add("Shows the roads you've driven. Build the full map on the game PC to see every road.");
                 parts.Add(_main.MapOpen ? "The map is open." : "");
                 _status.Text = string.Join(" ", parts.Where(p => p != ""));

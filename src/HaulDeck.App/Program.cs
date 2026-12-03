@@ -11,6 +11,11 @@ namespace HaulDeck
         [STAThread]
         public static int Main(string[] args)
         {
+            // Shared map code (HaulCore) writes into HaulDeck's own folders and log.
+            HaulCore.CoreConfig.AppFolderName = "HaulDeck";
+            HaulCore.CoreConfig.UserAgent = "HaulDeck/" + AppInfo.Version.ToString(3);
+            HaulCore.CoreConfig.Log = Log.Write;
+
             if (Array.Exists(args, a => a == "--uninstall"))
             {
                 var answer = MessageBox.Show("Remove HaulDeck from this PC?\n\n(The game plugin inside your game folder can be deleted by hand: bin\\win_x64\\plugins\\hauldeck.dll)",

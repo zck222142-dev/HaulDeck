@@ -2,7 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 
-namespace HaulDeck.Map
+namespace HaulCore.Map
 {
     /// <summary>A map node: a point (with rotation) that roads and junctions hang off.</summary>
     public struct MapNode
@@ -20,6 +20,9 @@ namespace HaulDeck.Map
         public List<ulong> Roads = new List<ulong>();
         public List<ulong> Prefabs = new List<ulong>();
         public List<(ulong Token, ulong Node, uint Flags)> Cities = new List<(ulong, ulong, uint)>();
+        /// <summary>First few 8-byte values after each road's header. One of them is the road's
+        /// look (lanes etc.); which one is worked out later by matching against the game's road looks.</summary>
+        public Dictionary<ulong, ulong[]> RoadWords = new Dictionary<ulong, ulong[]>();
         public uint Version;
         public string Problem;   // null = fine
     }
@@ -39,6 +42,7 @@ namespace HaulDeck.Map
     public static class SectorReader
     {
         public const uint TypeRoad = 3, TypePrefab = 4, TypeCity = 12;
+        public const int RoadWordCount = 6;
         private const int NodeSize = 56;          // u64 uid, 3×s32 pos, 4×float rot, 2×u64 items, u32 flags
         private const int ItemHeaderSize = 57;    // u32 type, u64 uid, 10×float bbox, u32 flags, u8 view distance
         private const int ItemFlagsOffset = 52;
@@ -94,6 +98,12 @@ namespace HaulDeck.Map
                     case TypeRoad:
                         if ((flags & (1u << 25)) != 0) break;    // "hide in UI map"
                         result.Roads.Add(uid);
+                        if (i + ItemHeaderSize + 8 * RoadWordCount <= itemsEnd)
+                        {
+                            var words = new ulong[RoadWordCount];
+                            for (int k = 0; k < RoadWordCount; k++) words[k] = U64(d, i + ItemHeaderSize + 8 * k);
+                            result.RoadWords[uid] = words;
+                        }
                         break;
                     case TypePrefab:
                         if ((flags & (1u << 17)) != 0) break;    // "hide in UI map"

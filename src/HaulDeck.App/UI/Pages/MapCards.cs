@@ -34,10 +34,10 @@ namespace HaulDeck.UI.Pages
 
             void Show()
             {
-                var game = HaulDeck.Map.FullMapBuilder.TelemetryGame(s.Game);
-                var id = HaulDeck.Map.FullMap.ReadId(HaulDeck.Map.FullMap.FileFor(game));
+                var game = HaulCore.Map.FullMapBuilder.TelemetryGame(s.Game);
+                var id = HaulCore.Map.FullMap.ReadId(HaulCore.Map.FullMap.FileFor(game));
                 string current = null;
-                try { if (GameInstaller.IsGameFolder(s.GameFolder)) current = HaulDeck.Map.FullMapBuilder.Fingerprint(s.GameFolder); } catch { }
+                try { if (GameInstaller.IsGameFolder(s.GameFolder)) current = HaulCore.Map.FullMapBuilder.Fingerprint(s.GameFolder); } catch { }
 
                 if (_building) status.Text = _progress;
                 else if (id == null) status.Text = "Not built yet. Building reads the map from your game files once (it takes a while and needs a few GB of free disk space for a moment).";
@@ -66,7 +66,7 @@ namespace HaulDeck.UI.Pages
                 Show();
                 try
                 {
-                    await System.Threading.Tasks.Task.Run(() => HaulDeck.Map.FullMapBuilder.BuildAsync(
+                    await System.Threading.Tasks.Task.Run(() => HaulCore.Map.FullMapBuilder.BuildAsync(
                         s.GameFolder, s.Game,
                         p => { _progress = p.Text; _fraction = p.Fraction; Later(); },
                         line => { lock (_log) _log.AppendLine(line); Later(); },

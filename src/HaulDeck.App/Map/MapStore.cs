@@ -7,14 +7,6 @@ using HaulDeck.Net;
 
 namespace HaulDeck.Map
 {
-    /// <summary>A named place the map learned (a city you picked up or delivered in).</summary>
-    public sealed class MapCity
-    {
-        public string Name { get; set; } = "";
-        public double X { get; set; }
-        public double Z { get; set; }
-    }
-
     /// <summary>
     /// The map that learns: records the roads you drive (one per game) and the cities you do
     /// jobs in, and saves them in %APPDATA%\HaulDeck\maps. Only roads that aren't on the map

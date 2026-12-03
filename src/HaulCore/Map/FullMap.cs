@@ -4,7 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 
-namespace HaulDeck.Map
+namespace HaulCore.Map
 {
     /// <summary>
     /// The full road map, built once from the game's own files on the game PC and copied to the
@@ -26,7 +26,7 @@ namespace HaulDeck.Map
         {
             get
             {
-                var dir = Path.Combine(AppInfo.DataDir, "maps");
+                var dir = Path.Combine(CoreConfig.DataDir, "maps");
                 Directory.CreateDirectory(dir);
                 return dir;
             }
@@ -72,7 +72,7 @@ namespace HaulDeck.Map
             }
             catch (Exception ex)
             {
-                Log.Write("Full map load failed: " + ex.Message);
+                CoreConfig.Log("Full map load failed: " + ex.Message);
                 return null;
             }
         }
