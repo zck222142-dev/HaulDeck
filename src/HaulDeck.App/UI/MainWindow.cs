@@ -151,6 +151,8 @@ namespace HaulDeck
         // ================= phone as a deck =================
 
         public PhoneServer Phone { get; } = new PhoneServer();
+        private DateTime _phoneVolumeAt;
+        private int? _phoneVolume;
 
         /// <summary>Starts (or stops) the phone page, wired to whichever role this PC has.</summary>
         public void StartPhone()
@@ -168,6 +170,10 @@ namespace HaulDeck
                     if (!ids.Contains(m)) ids.Add(m);
                 return ids;
             };
+            Phone.GetPresets = () => Client == null
+                ? Enumerable.Empty<(string, string, bool)>()
+                : Settings.Current.Presets.Where(p => p.Kind != "dial").OrderBy(p => p.Slot).Select(p => (p.Id, p.Name, p.Repeat)).ToList();
+            Phone.OnPreset = id => Dispatcher.BeginInvoke(new Action(() => Client?.Presets.Trigger(id)));
             Phone.GetStatus = () =>
             {
                 TruckState st; bool link, game; string name;
@@ -186,7 +192,21 @@ namespace HaulDeck
                     name = Environment.MachineName;
                 }
                 var on = st == null ? new List<string>() : Catalog.All.Select(a => a.Id).Where(id => ClientDashboardPage.IsOn(id, st)).ToList();
-                return new { link, game, name, speed = st == null ? 0 : Math.Round(st.SpeedMph), unit = "mph", on };
+                var app = Settings.Current.VolumeApp;
+                if (DateTime.UtcNow - _phoneVolumeAt > TimeSpan.FromSeconds(1))   // asking Windows is slowish: once a second
+                {
+                    _phoneVolumeAt = DateTime.UtcNow;
+                    try { _phoneVolume = string.IsNullOrEmpty(app) ? null : Services.PcExtras.GetAppVolume(app); } catch { _phoneVolume = null; }
+                }
+                var vol = _phoneVolume;
+                var running = Client?.Presets.RunningIds.ToList() ?? new List<string>();
+                return new
+                {
+                    link, game, name, on, running,
+                    speed = st == null ? 0 : Math.Round(st.SpeedMph), unit = "mph",
+                    cruise = st == null || st.Cruise < 0.5 ? 0 : Math.Round(st.Cruise * 2.23694),
+                    music = new { app = app ?? "", volume = vol },
+                };
             };
 
             if (Settings.Current.PhoneEnabled) Phone.Start();

@@ -236,8 +236,15 @@ namespace HaulDeck.UI.Pages
         {
             var s = Settings.Current;
             var info = Ui.Body("", Ui.Text);
-            var code = new TextBlock { FontSize = 34, FontWeight = FontWeights.Bold, Foreground = Ui.Amber, Margin = new Thickness(0, 0, 0, 8) };
+            var code = new TextBlock { FontSize = 30, FontWeight = FontWeights.Bold, Foreground = Ui.Amber, Margin = new Thickness(0, 0, 0, 8) };
+            var qr = new Image { Width = 180, Height = 180, Margin = new Thickness(0, 0, 24, 0), VerticalAlignment = VerticalAlignment.Top };
+            RenderOptions.SetBitmapScalingMode(qr, BitmapScalingMode.NearestNeighbor);
             var enable = Ui.Check("Let phones on this network use HaulDeck as a deck", s.PhoneEnabled);
+            var connected = Ui.Body("");
+            var details = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            DockPanel.SetDock(qr, Dock.Left);
+            details.Children.Add(qr);
+            details.Children.Add(Ui.Stack(info, code));
 
             void Show()
             {
@@ -246,13 +253,19 @@ namespace HaulDeck.UI.Pages
                 {
                     info.Text = s.PhoneEnabled ? "The phone page couldn't start (is port 47805 in use?)." : "Turned off.";
                     code.Visibility = Visibility.Collapsed;
+                    qr.Visibility = Visibility.Collapsed;
+                    connected.Text = "";
                     return;
                 }
-                var urls = PhoneServer.Urls();
-                info.Text = "On your phone (on the same Wi-Fi), open:\n" + string.Join("\n", urls) +
-                            $"\nThen type this pairing code. Tip: \"Add to Home Screen\" makes it work like an app.\nPhones connected: {p.Connected}";
+                var url = p.PairingUrl();
+                qr.Source = url == null ? null : QrImage(url);
+                qr.Visibility = url == null ? Visibility.Collapsed : Visibility.Visible;
+                var others = PhoneServer.Urls();
+                info.Text = "Scan this with your phone's camera (the phone must be on the same Wi-Fi). It opens HaulDeck and pairs straight away.\n\n" +
+                            "Or open " + (others.Count > 0 ? string.Join("  or  ", others) : "this PC's address on port 47805") + " and type this code:";
                 code.Text = p.PairingCode;
                 code.Visibility = Visibility.Visible;
+                connected.Text = $"Phones connected: {p.Connected}. Tip: \"Add to Home Screen\" in the phone's browser makes it open like an app, and the ☀ button keeps the phone screen on.";
             }
 
             enable.Click += (_, __) =>
@@ -269,10 +282,29 @@ namespace HaulDeck.UI.Pages
             return Ui.Stack(
                 Ui.Heading("Phone as a deck (preview)"),
                 Ui.Card(Ui.Stack(
-                    Ui.Body("Use your phone's screen as extra deck buttons. Works on this PC whether it's the game PC or the deck PC."),
-                    enable, info, code,
+                    Ui.Body("Use your phone's screen as extra deck buttons, music controls and presets. Works on this PC whether it's the game PC or the deck PC."),
+                    enable, details, connected,
                     Ui.Row(Ui.Secondary("New code", () => { main.Phone.NewPairingCode(); Show(); }),
                            Ui.Secondary("Forget paired phones", () => { main.Phone.ForgetPhones(); Show(); })))));
+        }
+
+        /// <summary>A QR code picture (black on white, with the light border QR readers need).</summary>
+        public static ImageSource QrImage(string text)
+        {
+            bool[,] grid;
+            try { grid = QrCode.Encode(text); } catch { return null; }
+            int n = grid.GetLength(0), quiet = 4, size = n + quiet * 2;
+            var dark = new GeometryGroup { FillRule = FillRule.Nonzero };
+            for (int r = 0; r < n; r++)
+                for (int c = 0; c < n; c++)
+                    if (grid[r, c]) dark.Children.Add(new RectangleGeometry(new Rect(c + quiet, r + quiet, 1, 1)));
+            var drawing = new DrawingGroup();
+            drawing.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(0, 0, size, size))));
+            drawing.Children.Add(new GeometryDrawing(Brushes.Black, null, dark));
+            drawing.Freeze();
+            var img = new DrawingImage(drawing);
+            img.Freeze();
+            return img;
         }
     }
 }

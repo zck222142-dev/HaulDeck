@@ -30,6 +30,10 @@ namespace HaulDeck.Net
         public Func<object> GetStatus;
         /// <summary>Returns the buttons to show (action ids).</summary>
         public Func<IReadOnlyList<string>> GetLayout;
+        /// <summary>Presets the phone can run: (id, name, repeats).</summary>
+        public Func<IEnumerable<(string Id, string Name, bool Repeat)>> GetPresets;
+        /// <summary>Runs (or stops) a preset.</summary>
+        public Action<string> OnPreset;
 
         public string PairingCode { get; private set; } = NewCode();
         public int Connected => _sockets.Count;
@@ -110,6 +114,8 @@ namespace HaulDeck.Net
                         await Respond(stream, "200 OK", "text/html; charset=utf-8", PhonePage.Html).ConfigureAwait(false); break;
                     case "/manifest.json":
                         await Respond(stream, "200 OK", "application/manifest+json", PhonePage.Manifest).ConfigureAwait(false); break;
+                    case "/keepawake.mp4":
+                        await Respond(stream, "200 OK", "video/mp4", KeepAwakeVideo).ConfigureAwait(false); break;
                     case "/icon.svg":
                         await Respond(stream, "200 OK", "image/svg+xml", PhonePage.Icon).ConfigureAwait(false); break;
                     default:
@@ -150,9 +156,15 @@ namespace HaulDeck.Net
             return null;
         }
 
-        private static async Task Respond(NetworkStream s, string status, string type, string body)
+        private static Task Respond(NetworkStream s, string status, string type, string body) =>
+            Respond(s, status, type, Encoding.UTF8.GetBytes(body));
+
+        // 3 seconds of a tiny black silent video. Playing it on a loop keeps a phone screen from
+        // going dark on pages that can't ask for that directly (plain http on the home network).
+        private static readonly byte[] KeepAwakeVideo = Convert.FromBase64String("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");
+
+        private static async Task Respond(NetworkStream s, string status, string type, byte[] bytes)
         {
-            var bytes = Encoding.UTF8.GetBytes(body);
             var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
             await s.WriteAsync(Encoding.ASCII.GetBytes(head)).ConfigureAwait(false);
             await s.WriteAsync(bytes).ConfigureAwait(false);
@@ -216,6 +228,12 @@ namespace HaulDeck.Net
                 }
 
                 if (!sock.Trusted) return;
+                if (type == "preset")
+                {
+                    var id = root.TryGetProperty("id", out var pid) ? pid.GetString() : null;
+                    if (!string.IsNullOrEmpty(id)) OnPreset?.Invoke(id);
+                    return;
+                }
                 if (type == "press" || type == "down" || type == "up")
                 {
                     var action = root.TryGetProperty("action", out var a) ? a.GetString() : null;
@@ -235,7 +253,7 @@ namespace HaulDeck.Net
             var layout = (GetLayout?.Invoke() ?? Array.Empty<string>())
                 .Select(id => Catalog.Find(id)).Where(a => a != null)
                 .Select(a => new { id = a.Id, label = a.Label, group = a.Group }).ToList();
-            _ = sock.SendAsync(JsonSerializer.Serialize(new { type = "welcome", token, pcName = Environment.MachineName, layout }));
+            _ = sock.SendAsync(JsonSerializer.Serialize(new { type = "welcome", token, pcName = Environment.MachineName, layout, presets = PresetList() }));
             StatusChanged?.Invoke();
         }
 
@@ -266,8 +284,21 @@ namespace HaulDeck.Net
             var layout = (GetLayout?.Invoke() ?? Array.Empty<string>())
                 .Select(id => Catalog.Find(id)).Where(a => a != null)
                 .Select(a => new { id = a.Id, label = a.Label, group = a.Group }).ToList();
-            var msg = JsonSerializer.Serialize(new { type = "layout", layout });
+            var msg = JsonSerializer.Serialize(new { type = "layout", layout, presets = PresetList() });
             foreach (var s in socks) _ = s.SendAsync(msg);
+        }
+
+        private object PresetList() =>
+            (GetPresets?.Invoke() ?? Enumerable.Empty<(string, string, bool)>())
+                .Select(p => new { id = p.Id, name = p.Name, repeat = p.Repeat }).ToList();
+
+        /// <summary>The address to put in the QR code: opening it pairs the phone straight away.</summary>
+        public string PairingUrl()
+        {
+            var s = Settings.Current;
+            var adapters = NetworkAdapters.List();
+            var a = adapters.FirstOrDefault(x => x.Id == s.NetworkAdapterId) ?? adapters.FirstOrDefault();
+            return a == null ? null : $"http://{a.Address}:{Port}/?code={PairingCode}";
         }
 
         public void ForgetPhones()

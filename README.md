@@ -15,7 +15,7 @@ Control your truck in **Euro Truck Simulator 2** and **American Truck Simulator*
 * **Presets:** build your own routines from taps, holds, waits and "only if" conditions. A preset can repeat until pressed again (like a siren made from both horns) or run on a dial (a cruise speed dial, for example).
 * **Live map:** a map window on the deck PC that follows your truck, with your speed, the speed limit, your job and the GPS distance left. **Build full map** on the game PC reads every road and city from your own game files (including the map DLCs you own), and the roads you've driven are highlighted on top.
 * **Music and PC sound:** play/pause, skip, PC volume and a volume dial for one app you choose on the deck PC (any app that plays sound, such as a browser or a music player).
-* **Phone as a deck** *(preview)*: open a page on your phone (same Wi-Fi) and get big touch buttons for your layout. Nothing to install on the phone.
+* **Phone as a deck** *(preview)*: scan the QR code in **Settings → Phone as a deck** (same Wi-Fi) and your phone gets **Truck**, **Music** and **Presets** pages with big touch buttons. It can keep the phone screen on. Nothing to install on the phone.
 * **One-press updates** from inside the app.
 
 ### Supported decks
@@ -83,7 +83,8 @@ HaulDeck uses only official SDKs and tools from SCS, Logitech/Loupedeck and Elga
 - [x] Live map, plus the full map from your own game files
 - [x] Home / Settings app layout
 - [ ] Elgato Stream Deck: out of preview after more testing
-- [ ] Phone: QR code pairing, keep the screen awake
+- [x] Phone: QR code pairing, Truck / Music / Presets pages, keep the screen on
+- [ ] Phone: own layouts and page editor
 - [ ] Single-PC mode (game and deck on the same PC)
 - [ ] Map: proper junction shapes, companies and garages
 
